@@ -36,7 +36,7 @@ public class MCAIConfigScreen extends Screen {
     private EditBox maxTokensField, tempField, ctxField, thinkingField, toolCallsField;
     private EditBox sysPromptPathField, reviewPromptPathField;
     private EditBox reviewIntervalField, yellowCardField, redCardField;
-    private EditBox scoreRecoveryField, approvalTimeoutField;
+    private EditBox scoreRecoveryField, approvalTimeoutField, aiMaxConcurrentField;
     private EditBox reviewApiEndpointField, reviewApiKeyField, reviewModelField;
     private Button chatBtn, cmdBtn, strictBtn, autoReviewBtn, compatBtn, wikiLangBtn;
 
@@ -107,7 +107,9 @@ public class MCAIConfigScreen extends Screen {
         addRow(lx, inX, r, "mcai.config.yellow_card",     yellowCardField      = n(inX, ry(r), gi("yellowCardThreshold", -30))); r++;
         addRow(lx, inX, r, "mcai.config.red_card",        redCardField         = n(inX, ry(r), gi("redCardThreshold", -60))); r++;
         addRow(lx, inX, r, "mcai.config.score_recovery",  scoreRecoveryField   = n(inX, ry(r), gi("scoreRecoveryPerInterval", 5))); r++;
-        addRow(lx, inX, r, "mcai.config.approval_timeout", approvalTimeoutField = n(inX, ry(r), gi("approvalTimeoutMinutes", 10))); r++;
+        addRow(lx, inX, r, "mcai.config.approval_timeout", approvalTimeoutField = nt(inX, ry(r), gi("approvalTimeoutMinutes", 10), "mcai.config.tip.approval_timeout")); r++;
+        // 0 = 不限制非管理员并发（ChatHandler 仅在 > 0 时启用上限）
+        addRow(lx, inX, r, "mcai.config.max_concurrent", aiMaxConcurrentField = nt(inX, ry(r), gi("aiMaxConcurrent", 3), "mcai.config.tip.max_concurrent")); r++;
         addRow(lx, inX, r, "mcai.config.review_endpoint", reviewApiEndpointField = ft(inX, ry(r), kw, gs("reviewApiEndpoint", ""), "mcai.config.tip.review_endpoint")); r++;
         addRow(lx, inX, r, "mcai.config.review_apikey", reviewApiKeyField     = ft(inX, ry(r), kw, gs("reviewApiKey", ""), "mcai.config.tip.review_apikey")); r++;
         addRow(lx, inX, r, "mcai.config.review_model",  reviewModelField      = f(inX, ry(r), fw, gs("reviewModel", ""))); r++;
@@ -153,6 +155,13 @@ public class MCAIConfigScreen extends Screen {
     private EditBox n(int x, int y, int val) {
         EditBox e = new EditBox(font, x, y, 80, 20, Component.literal(""));
         e.setMaxLength(12); e.setValue(String.valueOf(val));
+        return e;
+    }
+
+    /** 数字输入框 + 说明提示 */
+    private EditBox nt(int x, int y, int val, String tooltipKey) {
+        EditBox e = n(x, y, val);
+        e.setTooltip(Tooltip.create(Component.translatable(tooltipKey)));
         return e;
     }
 
@@ -215,6 +224,7 @@ public class MCAIConfigScreen extends Screen {
             o.addProperty("redCardThreshold", pi(redCardField.getValue(), -60));
             o.addProperty("scoreRecoveryPerInterval", pi(scoreRecoveryField.getValue(), 5));
             o.addProperty("approvalTimeoutMinutes", pi(approvalTimeoutField.getValue(), 10));
+            o.addProperty("aiMaxConcurrent", pi(aiMaxConcurrentField.getValue(), 3));
             o.addProperty("reviewApiEndpoint", reviewApiEndpointField.getValue());
             o.addProperty("reviewApiKey", reviewApiKeyField.getValue());
             o.addProperty("reviewModel", reviewModelField.getValue());

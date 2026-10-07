@@ -155,14 +155,15 @@ File: `config/mcai/config.json`. Auto-reloads on change (or use `/aireload`).
 | `maxTokens` | `2048` | Max response tokens |
 | `temperature` | `0.75` | Response randomness |
 | `thinkingLevel` | `1` | Thinking level 0-3 |
-| `strictMode` | `true` | Strict mode |
+| `strictMode` | `true` | Strict mode: anything outside the whitelist goes to admin approval |
+| `safeCommands` | see below | Strict-mode approval-free whitelist; defaults to `help`/`list`/`seed`/`locate`/`version`/`data get` |
 | `aiCooldownSeconds` | `60` | Non-admin AI cooldown (seconds) |
-| `aiMaxConcurrent` | `3` | Max concurrent non-admin AI calls |
+| `aiMaxConcurrent` | `3` | Max concurrent non-admin AI calls (`0` = unlimited) |
 | `reviewIntervalMinutes` | `30` | Review interval (min) |
 | `yellowCardThreshold` | `-30` | Yellow card threshold |
 | `redCardThreshold` | `-60` | Red card threshold |
 | `scoreRecoveryPerInterval` | `5` | Score recovery per cycle |
-| `approvalTimeoutMinutes` | 10 | Approval timeout (min) |
+| `approvalTimeoutMinutes` | 10 | Approval timeout (min), shared by single commands and chains |
 | `wikiLanguage` | `"zh_cn"` | AI online search language: `zh_cn` Chinese, `en_us` English (online search enabled by default) |
 | `apiConnectTimeoutSeconds` | 10 | API connect timeout (seconds) |
 | `apiRequestTimeoutSeconds` | 60 | API per-request timeout (seconds) |
@@ -229,7 +230,17 @@ Edit `config/mcai/config.json` to set the language:
 Adjust `yellowCardThreshold` and `redCardThreshold`. Higher values = stricter.
 
 **Q: Want to block certain commands?**
-Remove from `safeCommands` whitelist or add to `requireApprovalCommands`.
+Add them to `requireApprovalCommands`, or remove them from the `safeCommands` whitelist.
+
+The default whitelist contains only side-effect-free read-only commands:
+`help`, `list`, `seed`, `locate`, `version`, `data get`.
+`say`, `title`, `tell`, `msg`, `w`, `scoreboard` and `fetchprofile` send messages, show titles or
+change the scoreboard, so they are **not** whitelisted and require approval.
+
+Whitelist rules use exact "root command + one level of sub-command" matching (never prefix matching),
+must be 1–2 tokens, and each token may only contain lowercase letters, digits, `_` and `-`.
+Invalid rules are ignored with a log warning. For example `data get` only allows `data get ...`;
+other `data` sub-commands such as `data merge` still require approval.
 
 **Q: Can I use other API providers?**
 Yes. Change `apiEndpoint` to any OpenAI-compatible endpoint.

@@ -32,6 +32,9 @@ public class ChatHandler {
     private final ConcurrentMap<UUID, Long> lastAICallTime = new ConcurrentHashMap<>();
     private final AtomicInteger concurrentNonAdminCalls = new AtomicInteger(0);
     private volatile boolean chatEnabled = true;
+    /** 在途 AI 请求，key 为自增请求序号；停服 / 切世界时用于取消 */
+    private final ConcurrentMap<Long, Future<?>> inFlightRequests = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong requestSeq = new java.util.concurrent.atomic.AtomicLong(0);
 
     public ChatHandler(MCAIMod mod, ChatLog chatLog, ThinkingAnimation animation,
                        PlayerContextBuilder contextBuilder, CommandExecutionService cmdExec,
@@ -68,10 +71,29 @@ public class ChatHandler {
         ThreadPoolExecutor old = aiExecutor;
         aiExecutor = newExecutor();
         int terminated = old.shutdownNow().size();
+        cancelInFlightRequests();
         concurrentNonAdminCalls.set(0);
         MCAIMod.LOGGER.warn("AI threads killed, {} tasks discarded", terminated);
         return terminated;
     }
+
+    /**
+     * 取消所有在途 AI 请求。服务器停止时调用，配合
+     * {@link AiLifecycleGate#advance()} 保证旧世界的回复不会写入新世界。
+     *
+     * @return 实际取消的请求数
+     */
+    public int cancelInFlightRequests() {
+        int cancelled = 0;
+        for (Future<?> f : inFlightRequests.values()) {
+            if (!f.isDone() && f.cancel(true)) cancelled++;
+        }
+        inFlightRequests.clear();
+        return cancelled;
+    }
+
+    /** 当前在途 AI 请求数（测试与诊断用）。 */
+    public int getInFlightRequestCount() { return inFlightRequests.size(); }
 
     /**
      * 对玩家消息进行 Prompt Injection 防护：
@@ -220,8 +242,11 @@ public class ChatHandler {
         dbg.startSession(pname, query);
         animation.start(player, server);
         final boolean finalIsAdmin = isAdmin;
+        // 捕获提交时的服务器生命周期代号：世界切换 / 重启后旧回复一律丢弃
+        final long lifecycle = mod.getLifecycleGate().capture();
+        final long requestId = requestSeq.incrementAndGet();
         try {
-            aiExecutor.submit(() -> {
+            Future<?> submitted = aiExecutor.submit(() -> {
             try {
                 String context = contextBuilder.build(player, mod.getServer());
                 String userContent = context + "\n\n" + sanitizeForPrompt(pname, query);
@@ -244,13 +269,21 @@ public class ChatHandler {
                 messages.add(new OpenAIClient.ChatMessage("user", userContent));
                 var result = mod.getAiClient().chat(messages, toolCalls -> toolDispatcher.dispatch(toolCalls, player));
                 MinecraftServer server2 = mod.getServer(); if (server2 == null) return;
+                // 世界切换 / 停服后，旧请求的结果不再写入历史、聊天日志或玩家消息
+                if (!mod.getLifecycleGate().isCurrent(lifecycle)) {
+                    MCAIMod.LOGGER.debug("Discarding AI reply for {}: server lifecycle changed", pname);
+                    return;
+                }
                 if (result.success()) {
                     String response = result.value();
-                    server2.execute(() -> { try { animation.done(player); handleResponse(player, response); synchronized (playerHistory) { playerHistory.add(new OpenAIClient.ChatMessage("user", userContent)); playerHistory.add(new OpenAIClient.ChatMessage("assistant", response)); trimHistoryByChars(playerHistory, maxCtx); } } catch (Exception ex) { MCAIMod.LOGGER.error("AI response handler error", ex); } });
-                } else { server2.execute(() -> { try { animation.done(player); player.sendSystemMessage(Component.translatable("mcai.chat.error", result.error())); } catch (Exception ex) { MCAIMod.LOGGER.error("AI error handler error", ex); } }); }
-            } catch (Exception e) { MCAIMod.LOGGER.error("AI query failed", e); MinecraftServer server2 = mod.getServer(); if (server2 != null) { server2.execute(() -> { try { animation.done(player); player.sendSystemMessage(Component.translatable("mcai.chat.exception", e.getMessage())); } catch (Exception ex) { MCAIMod.LOGGER.error("AI exception handler error", ex); } }); } }
-            finally { if (!finalIsAdmin) concurrentNonAdminCalls.decrementAndGet(); dbg.endSession(); }
+                    server2.execute(() -> { if (!mod.getLifecycleGate().isCurrent(lifecycle)) return; try { animation.done(player); handleResponse(player, response); synchronized (playerHistory) { playerHistory.add(new OpenAIClient.ChatMessage("user", userContent)); playerHistory.add(new OpenAIClient.ChatMessage("assistant", response)); trimHistoryByChars(playerHistory, maxCtx); } } catch (Exception ex) { MCAIMod.LOGGER.error("AI response handler error", ex); } });
+                } else { server2.execute(() -> { if (!mod.getLifecycleGate().isCurrent(lifecycle)) return; try { animation.done(player); player.sendSystemMessage(Component.translatable("mcai.chat.error", result.error())); } catch (Exception ex) { MCAIMod.LOGGER.error("AI error handler error", ex); } }); }
+            } catch (Exception e) { MCAIMod.LOGGER.error("AI query failed", e); MinecraftServer server2 = mod.getServer(); if (server2 != null) { server2.execute(() -> { if (!mod.getLifecycleGate().isCurrent(lifecycle)) return; try { animation.done(player); player.sendSystemMessage(Component.translatable("mcai.chat.exception", e.getMessage())); } catch (Exception ex) { MCAIMod.LOGGER.error("AI exception handler error", ex); } }); } }
+            finally { inFlightRequests.remove(requestId); if (!finalIsAdmin) concurrentNonAdminCalls.decrementAndGet(); dbg.endSession(); }
             });
+            inFlightRequests.put(requestId, submitted);
+            // 任务可能在 put 之前就已完成，补一次清理避免残留悬挂项
+            if (submitted.isDone()) inFlightRequests.remove(requestId, submitted);
         } catch (java.util.concurrent.RejectedExecutionException e) {
             // 任务被拒绝（线程池满），回滚计数器和冷却时间
             if (!finalIsAdmin) {
@@ -272,6 +305,7 @@ public class ChatHandler {
             src.sendFailure(Component.translatable("mcai.chat.concurrent_limit"));
             return;
         }
+        final long lifecycle = mod.getLifecycleGate().capture();
         try {
             aiExecutor.execute(() -> {
                 try {
@@ -292,6 +326,11 @@ public class ChatHandler {
                     if (!recentChat.isEmpty()) messages.add(new OpenAIClient.ChatMessage("system", "最近的聊天记录（了解当前氛围）:\n" + sanitizeChatLogForPrompt(recentChat)));
                     messages.add(new OpenAIClient.ChatMessage("user", context + "\n\n控制台 说: " + query));
                     var result = mod.getAiClient().chat(messages, toolCalls -> toolDispatcher.dispatchConsole(toolCalls));
+                    // 世界切换 / 停服后丢弃旧请求回复，避免写入新世界的聊天日志
+                    if (!mod.getLifecycleGate().isCurrent(lifecycle)) {
+                        MCAIMod.LOGGER.debug("Discarding console AI reply: server lifecycle changed");
+                        return;
+                    }
                     String reply = result.success() ? result.value() : (result.error());
                     src.sendSuccess(() -> Component.translatable("mcai.chat.reply.console", reply), false);
                     chatLog.add("AI → 控制台", reply);

@@ -159,14 +159,15 @@
 | `maxTokens` | 2048 | AI 回复最大 token |
 | `temperature` | 0.75 | 回复随机性 |
 | `thinkingLevel` | 1 | 思考模式 0-3 |
-| `strictMode` | true | 严格模式 |
+| `strictMode` | true | 严格模式，白名单外的指令一律进入管理员审批 |
+| `safeCommands` | 见下 | 严格模式免审批白名单，默认仅 `help`/`list`/`seed`/`locate`/`version`/`data get` |
 | `aiCooldownSeconds` | 60 | 非管理员调用冷却（秒） |
-| `aiMaxConcurrent` | 3 | 最大并发非管理员调用 |
+| `aiMaxConcurrent` | 3 | 最大并发非管理员调用（`0` = 不限制） |
 | `reviewIntervalMinutes` | 30 | 审查间隔（分） |
 | `yellowCardThreshold` | -30 | 黄牌阈值 |
 | `redCardThreshold` | -60 | 红牌阈值 |
 | `scoreRecoveryPerInterval` | 5 | 每周期恢复分数 |
-| `approvalTimeoutMinutes` | 10 | 审批超时（分） |
+| `approvalTimeoutMinutes` | 10 | 审批超时（分），单条指令与命令链共用 |
 | `wikiLanguage` | `"zh_cn"` | AI 在线搜索语言：`zh_cn` 中文，`en_us` 英文（在线搜索默认开启） |
 | `apiConnectTimeoutSeconds` | 10 | API 连接超时（秒） |
 | `apiRequestTimeoutSeconds` | 60 | API 单次请求超时（秒） |
@@ -233,7 +234,15 @@ AI 通过在线搜索 minecraft.wiki / zh.minecraft.wiki 获取最新游戏知�
 调整 `yellowCardThreshold` 和 `redCardThreshold`，数值越大越严格。
 
 **Q: 不想让玩家用某些指令？**
-从 `safeCommands` 白名单删除或加入 `requireApprovalCommands`。
+把它们加入 `requireApprovalCommands`，或从 `safeCommands` 白名单中删除。
+
+默认白名单只包含无副作用的只读指令：`help`、`list`、`seed`、`locate`、`version`、`data get`。
+`say`、`title`、`tell`、`msg`、`w`、`scoreboard`、`fetchprofile` 因为会发送消息、显示标题或修改计分板，
+**不在**默认白名单内，属于需要审批的命令。
+
+白名单规则采用「命令根 + 一级子命令」的精确匹配（不是前缀匹配），格式为 1–2 个 token，
+每个 token 只能包含小写字母、数字、`_`、`-`；非法规则会被忽略并写入日志警告。
+例如 `data get` 只会放行 `data get ...`，`data merge` 等其他 `data` 子命令仍需审批。
 
 **Q: 能用其他 API 吗？**
 能，改 `apiEndpoint` 为任何 OpenAI 兼容接口。

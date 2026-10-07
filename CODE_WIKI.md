@@ -14,6 +14,7 @@
 6. [事件生命周期](#6-事件生命周期)
 7. [运行与构建](#7-运行与构建)
 8. [配置与资源](#8-配置与资源)
+9. [v1.7.2-alpha.1 安全与可靠性加固](#9-v172-alpha1-安全与可靠性加固)
 
 ---
 
@@ -60,8 +61,13 @@ mc/
 │   │   └── ApiResult.java            # 结果封装 record
 │   ├── handler/                      # 核心处理层（Orchestrator）
 │   │   ├── ChatHandler.java
+│   │   ├── AiLifecycleGate.java      # AI 请求生命周期闸门（跨世界回调隔离）
 │   │   ├── ChatLog.java
-│   │   ├── CommandExecutionService.java
+│   │   ├── CommandExecutionService.java  # 命令执行门面（对外 API 不变）
+│   │   ├── CommandSafetyChecker.java     # 归一化 / 禁用列表 / 严格模式白名单（纯逻辑）
+│   │   ├── CommandApprovalManager.java   # 全局 ID / pending 映射 / 统一清理入口
+│   │   ├── CommandChainExecutor.java     # 单命令与命令链调度、结果汇总
+│   │   ├── ApprovalNotifier.java         # 管理员广播 + 可点击审批组件
 │   │   ├── CommandRegistry.java
 │   │   ├── ToolDispatcher.java
 │   │   ├── PlayerContextBuilder.java
@@ -99,6 +105,9 @@ mc/
 │   └── fabric.mod.json
 │   ├── create_mod.json
 │   └── LICENSE*.txt
+├── src/test/java/com/example/mcai/   # JUnit 5 单元测试（16 个测试类 / 208 个 @Test）
+│   ├── api/  behavior/  config/  handler/  kb/
+│   └── handler/CommandSafetyCheckerTest.java 等 5 个 1.7.2 新增测试类
 ├── tools/
 │   └── wiki_to_kb.py                 # Wiki 抓取脚本
 ├── gradle.properties                 # 版本号、依赖版本
@@ -123,6 +132,7 @@ mc/
 │  ┌────────────▼─────────┐   ┌─────────▼───────────────────┐ │
 │  │     ChatHandler       │   │  ReviewCommandRegistry      │ │
 │  │  (AI 对话编排)        │   │  (审查系统命令)              │ │
+│  │  + AiLifecycleGate    │   │                             │ │
 │  └────┬──────────┬──────┘   └─────────┬───────────────────┘ │
 │       │          │                     │                     │
 │  ┌────▼──┐ ┌─────▼──────────────┐  ┌───▼───────────────────┐ │
@@ -132,12 +142,16 @@ mc/
 │     │               │                   │                    │
 │  ┌──▼──┐  ┌────────▼─────────┐   ┌──────▼───────┐            │
 │  │OpenAIClient│ │CommandExecutionService│ │ ReviewEngine │    │
-│  │(AI API 调用)│ │(审批 + 命令执行)       │ │(AI 审查调用) │    │
+│  │(AI API 调用)│ │(门面：审批 + 命令执行) │ │(AI 审查调用) │    │
 │  └──┬──┘  └────────┬─────────┘   └──────┬───────┘            │
-│     │               │                    │                    │
-│     ▼               ▼                    ▼                    │
+│                    │                                          │
+│      ┌─────────────┴──────────────┬───────────────┐           │
+│      ▼              ▼             ▼               ▼           │
+│  CommandSafety  CommandApproval CommandChain  Approval        │
+│  Checker        Manager         Executor      Notifier        │
+│                                                                │
 │  ┌─────────────────────────────────────────────┐              │
-│  │              SearchRouter (Wiki)              │              │
+│  │   SearchRouter (Wiki)  ← ToolDispatcher       │              │
 │  └─────────────────────────────────────────────┘              │
 │                                                                │
 │  ┌─────────────────────────────────────────────┐              │
@@ -160,8 +174,8 @@ MCAIMod 单例持有所有子系统实例，通过 `MCAIMod.getInstance()` + get
 
 #### 事件驱动 + 生命周期钩子
 - `ModInitializer.onInitialize()` — Mod 加载时初始化
-- `ServerLifecycleEvents.SERVER_STARTED` — 进入世界时重建线程池（退出世界时线程池已关闭）
-- `ServerLifecycleEvents.SERVER_STOPPING` — 退出世界时清理资源
+- `ServerLifecycleEvents.SERVER_STARTED` — 进入世界时推进 `AiLifecycleGate` 代号、取消在途 AI 请求、重建线程池（退出世界时线程池已关闭）
+- `ServerLifecycleEvents.SERVER_STOPPING` — 退出世界时推进生命周期代号、取消在途 AI 请求并清理资源
 - `ServerPlayConnectionEvents.DISCONNECT` — 玩家断开时清理上下文
 - `ServerMessageEvents.CHAT_MESSAGE` / `ALLOW_CHAT_MESSAGE` / `GAME_MESSAGE` — 聊天拦截
 
@@ -169,12 +183,12 @@ MCAIMod 单例持有所有子系统实例，通过 `MCAIMod.getInstance()` + get
 
 | 线程池 | 创建位置 | 用途 | 关闭时机 |
 |---|---|---|---|
-| `MCAI-Worker` (4~8 线程) | ChatHandler | AI 对话请求处理 | 不关闭（daemon），`killAIThreads()` 重建 |
-| `MCAI-SearchRouter` (ThreadPoolExecutor(1-4 threads, queue 16)) | SearchRouter | Wiki 在线搜索 | `SERVER_STOPPING` |
+| `MCAI-Worker` (4~8 线程, queue 32) | ChatHandler | AI 对话请求处理（登记在 `inFlightRequests`） | 不关闭（daemon），`killAIThreads()` 重建 |
+| `MCAI-SearchRouter` (`ThreadPoolExecutor(0-16, SynchronousQueue)` + `Semaphore(4)`) | SearchRouter | Wiki 在线搜索，超时即 `cancel(true)` | `SERVER_STOPPING` |
 | `MCAI-UI` (单线程 Scheduler) | ThinkingAnimation | "思考中" 动画 | 不关闭（daemon） |
 | `MCAI-Review` (单线程 Scheduler) | ChatReviewSystem | 定时审查任务 | `SERVER_STOPPING` |
 | `MCAI-ConfigWatcher` (单线程 Scheduler) | MCAIMod | 配置文件热重载 | `SERVER_STOPPING` |
-| `MCAI-Chain-{id}` (临时线程) | CommandExecutionService | 命令链执行 | 执行完毕自动结束 |
+| `MCAI-Chain-{id}` (临时线程, daemon) | CommandChainExecutor | 命令链执行，可被 interrupt 取消 | 执行完毕自动结束 |
 
 #### 审批机制
 
@@ -184,18 +198,19 @@ MCAIMod 单例持有所有子系统实例，通过 `MCAIMod.getInstance()` + get
 AI 调用 execute_minecraft_command
         │
         ▼
-CommandExecutionService.needsApproval(command)
+CommandSafetyChecker.needsApproval(command)   ← 分词后精确匹配，非前缀匹配
         │
    ┌────┴────┐
    │Yes      │No
    ▼         ▼
-PendingCommand  server.execute() 直接执行
-.future 等待    广播 + 记录
-管理员审批
-   │
-   ┌─/aiaccept <id>────────────────────┐
-   └─/aireject <id>────────────────────┘
-   完成 future.complete(result)
+CommandApprovalManager.registerCommand   CommandChainExecutor.runOnServerThread
+ → ApprovalNotifier 广播审批组件          server.execute() 直接执行 + 广播
+ → future.get(approvalTimeoutMinutes)     等待 commandExecTimeoutSeconds
+        │
+   ┌─/aiaccept <id>── /aireject <id>── /aicancel <id>── 玩家断线 ─┐
+   └──────────────────────────────────────────────────────────────┘
+   全部经 CommandApprovalManager.resolve(id, result) 统一清理
+   （移除 ID + 玩家索引 + complete future + 必要时中断命令链）
 ```
 
 ---
@@ -224,17 +239,20 @@ PendingCommand  server.execute() 直接执行
 11. toolDispatcher = new ToolDispatcher(searchRouter, cmdExec, this)
 12. chatHandler = new ChatHandler(this, chatLog, animation, contextBuilder, cmdExec, toolDispatcher)
 13. cmdReg = new CommandRegistry(chatHandler, cmdExec)
-14. 注册所有 /ai* 命令（15 个命令组）
-15. 注册 ServerPlayConnectionEvents.DISCONNECT
-16. 注册 ServerLifecycleEvents.SERVER_STARTED / SERVER_STOPPING
-17. chatHandler.registerChatInterceptor()
-18. startConfigWatcher()
-19. 创建 PlayerBehaviorTracker
+14. behaviorTracker = new PlayerBehaviorTracker(config)
+15. 注册所有 /ai* 命令（14 个命令注册项）
+16. 注册 ServerPlayConnectionEvents.DISCONNECT
+17. 注册 ServerLifecycleEvents.SERVER_STARTED / SERVER_STOPPING
+    （两者都会 advance() lifecycleGate 并 cancelInFlightRequests()）
+18. chatHandler.registerChatInterceptor()
+19. startConfigWatcher()
 ```
 
 #### 3.1.2 SERVER_STARTED 事件处理
 
 关键逻辑：
+- `lifecycleGate.advance()` —— 推进生命周期代号，使上一世界的所有在途 AI 请求失效
+- `chatHandler.cancelInFlightRequests()` —— 取消仍挂在线程池里的旧请求
 - 清空聊天记录（防止跨世界数据泄漏）
 - **重新初始化 SearchRouter** —— 进入新世界时旧线程池已在退出时关闭
 - **重新初始化 ToolDispatcher** 并同步 ChatHandler 中的引用
@@ -243,12 +261,14 @@ PendingCommand  server.execute() 直接执行
 #### 3.1.3 SERVER_STOPPING 事件处理
 
 清理顺序（**严格有序**）：
-1. `chatReviewSystem.stop()` — 先停止审查调度
-2. `behaviorTracker.saveImmediate()` — 持久化玩家分数
-3. `debugLogger.stop()` — 关闭调试文件（重置 enabled 标志）
-4. `watcherScheduler.shutdownNow()` — 先关闭调度器
-5. `configWatcher.close()` — 再关闭 WatchService（顺序不能反）
-6. `searchRouter.shutdown()` — 关闭搜索线程池
+1. `lifecycleGate.advance()` — 推进生命周期代号，旧世界的 AI 回复立即失效
+2. `chatHandler.cancelInFlightRequests()` — 取消全部在途 AI 请求
+3. `chatReviewSystem.stop()` — 先停止审查调度
+4. `behaviorTracker.saveImmediate()` — 持久化玩家分数
+5. `debugLogger.stop()` — 关闭调试文件（重置 enabled 标志）
+6. `watcherScheduler.shutdownNow()` — 先关闭调度器
+7. `configWatcher.close()` — 再关闭 WatchService（顺序不能反）
+8. `searchRouter.shutdown()` — 关闭搜索线程池
 
 #### 3.1.4 配置热重载
 
@@ -268,6 +288,24 @@ PendingCommand  server.execute() 直接执行
 - 重建 ToolDispatcher，更新 ChatHandler 引用
 - 刷新 persona 列表
 - 校验激活的 persona 是否仍有效，无效则自动回退 `default`
+
+#### 3.1.5 生命周期闸门：AiLifecycleGate.java
+
+**文件**: [AiLifecycleGate.java](./src/main/java/com/example/mcai/handler/AiLifecycleGate.java)
+
+**职责**：隔离旧世界的 AI 回调，防止跨世界数据污染。约 53 行，仅依赖 `AtomicLong`，可独立单元测试。
+
+**问题背景**：AI 请求在 worker 线程上可能耗时数十秒，期间玩家可能退出单人世界、切换世界或重启服务器。若不校验，旧请求返回时会把回复广播到**新世界**，并写入新世界的聊天日志与对话历史。
+
+| 方法 | 说明 |
+|---|---|
+| `current()` | 返回当前生命周期代号（初始 1） |
+| `capture()` | 请求提交时捕获当前代号 |
+| `advance()` | 推进到新代号，使所有在途请求失效；`SERVER_STARTED` 与 `SERVER_STOPPING` 都会调用 |
+| `isCurrent(captured)` | 判断某个请求是否仍属于当前生命周期 |
+| `runIfCurrent(captured, action)` | 仅当代号匹配时才执行动作，返回是否执行 |
+
+`MCAIMod` 持有 `private final AiLifecycleGate lifecycleGate`，通过 `getLifecycleGate()` 暴露。
 
 ---
 
@@ -377,6 +415,8 @@ ApiResult.err(message) // 失败
 | `lastAICallTime` | `ConcurrentMap<UUID, Long>` | 冷却时间戳 |
 | `concurrentNonAdminCalls` | `AtomicInteger` | 非管理员并发计数器 |
 | `chatEnabled` | `volatile boolean` | 全局对话开关 |
+| `inFlightRequests` | `ConcurrentMap<Long, Future<?>>` | 在途 AI 请求登记表（key = 自增请求序号），停服/切世界时取消 |
+| `requestSeq` | `AtomicLong` | 请求序号发生器，作为 `inFlightRequests` 的 key |
 
 **线程池配置**：
 ```java
@@ -390,7 +430,11 @@ new ThreadPoolExecutor(4, 8, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(32
 
 **队列满处理（拒绝策略）**：双层保护——① `isAiBusy()`（队列剩余容量为 0）在提交任务前预检，队列满时直接回复 `mcai.chat.concurrent_limit` 避免进入 API 调用；② 自定义 `RejectedExecutionHandler` 抛出 `RejectedExecutionException`，作为 TOCTOU 窗口（预检通过后队列被其他任务填满）的安全网，由 `catch (RejectedExecutionException)` 块回滚并发计数器、冷却时间并通知玩家。玩家与控制台入口（handleAIQuery / handleConsoleAIQuery）均已覆盖。
 
-**killAIThreads()**：销毁所有 AI 工作线程并重建线程池，同时重置并发计数器。被 `/aikill` 命令调用。
+**killAIThreads()**：销毁所有 AI 工作线程并重建线程池，调用 `cancelInFlightRequests()` 取消在途请求，同时重置并发计数器。被 `/aikill` 命令调用。
+
+**cancelInFlightRequests() / getInFlightRequestCount()**：`inFlightRequests` 是「请求序号 → Future」的登记表。`handleAIQuery` 提交任务后把 `Future` 放入表中（并处理「任务在 put 之前已完成」的竞态），在 `finally` 中移除自身。`cancelInFlightRequests()` 对所有未完成 Future 调用 `cancel(true)` 并清空登记表，由 `MCAIMod` 在 `SERVER_STARTED` / `SERVER_STOPPING` 以及 `killAIThreads()` 中调用。
+
+**跨世界生命周期隔离（generation guard）**：每个 AI 请求在提交时用 `mod.getLifecycleGate().capture()` 捕获代号，AI 返回后先在线程池线程上校验 `isCurrent(lifecycle)`，再在 `server.execute(...)` 回调内部**再次**校验。任一校验失败即整段丢弃——不写对话历史、不写 `ChatLog`、不向玩家发送消息；错误分支与异常分支同样受该守卫保护。`handleConsoleAIQuery` 使用同一套守卫。
 
 ##### `handleAIQuery(player, query)` — 玩家调用链路
 
@@ -399,8 +443,9 @@ new ThreadPoolExecutor(4, 8, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(32
 2. 限频检查（冷却 + 并发数）—— 管理员不受限
 3. history.computeIfAbsent() — 获取玩家对话历史
 4. animation.start() —— 发送"思考中"动画
-5. 提交到 aiExecutor 线程池
-6. 在线程池中：
+5. mod.getLifecycleGate().capture() —— 捕获当前世界生命周期代号
+6. 提交到 aiExecutor 线程池，并把返回的 Future 登记进 inFlightRequests
+7. 在线程池中：
    a. contextBuilder.build() —— 构建玩家上下文（版本/在线玩家/坐标/时间/HP...）
    b. 组装消息列表（按顺序）：
       [1] system prompt
@@ -410,18 +455,19 @@ new ThreadPoolExecutor(4, 8, 60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(32
       [5] 历史对话（按 contextMaxChars 截断）
       [6] user message（玩家上下文 + sanitizeForPrompt）
    c. mod.getAiClient().chat(messages, toolDispatcher::dispatch) —— AI 调用
-7. 结果回 server.execute() 主线程处理：
+   d. 返回后校验 isCurrent(lifecycle)，旧世界请求直接丢弃
+8. 结果回 server.execute() 主线程处理（回调内**再次**校验生命周期）：
    a. animation.done()
    b. handleResponse() —— 安全检查（不允许 / 开头）
    c. broadcastSystemMessage() —— 广播回复
    d. 更新对话历史（trimHistoryByChars 自动截断）
-8. 回滚并发计数器（finally 块）
-9. RejectedExecutionException 时回滚冷却时间和计数器
+9. finally：从 inFlightRequests 移除自身；回滚并发计数器
+10. RejectedExecutionException 时回滚冷却时间和计数器
 ```
 
 ##### `handleConsoleAIQuery(src, query)` — 控制台调用链路
 
-类似但使用 `toolDispatcher.dispatchConsole()`（统一走 executeCommand/submitChain，player=null 无需审批），玩家上下文替换为服务器概况。
+类似但使用 `toolDispatcher.dispatchConsole()`（统一走 executeCommand/submitChain，player=null 无需审批），玩家上下文替换为服务器概况；同样在提交时 `capture()`、写回前 `isCurrent()` 校验，旧世界回复直接丢弃。
 
 ##### `handleResponse(player, response)` — 响应安全处理
 
@@ -457,67 +503,76 @@ return "[PLAYER:" + playerName + "] " + clean;
 
 **文件**: [CommandExecutionService.java](./src/main/java/com/example/mcai/handler/CommandExecutionService.java)
 
-**职责**：命令执行与审批管理子系统。这是整个项目中逻辑最复杂的类（约 830 行）。
+**职责**：命令执行与审批子系统的**门面（facade）**。保留原有对外 API 不变，内部委托给 4 个单一职责协作者；1.7.1 时约 840 行，1.7.2 拆分后约 500 行。
 
-**待审批状态管理**：
+##### 五个类的职责划分
 
-| 数据结构 | 说明 |
-|---|---|
-| `pendingById` | `ConcurrentMap<Long, PendingCommand>` — 按 ID 索引单命令 |
-| `pendingChains` | `ConcurrentMap<Long, PendingChain>` — 按 ID 索引命令链 |
-| `pendingByPlayer` | `ConcurrentMap<UUID, Set<Long>>` — 玩家 → 待审批 ID 集合 |
-| `idGenerator` | `AtomicLong` — 全局唯一递增 ID（从 1 开始） |
+| 类 | 行数 | 职责 | 依赖 Minecraft？ |
+|---|---|---|---|
+| `CommandExecutionService` | ~500 | 门面：保留全部公开 API；持有 `mod` / `approvals` / `chainExecutor` / `notifier`；提供 `executeAsOp` 的真实命令执行与命令源构造 | 是 |
+| `CommandSafetyChecker` | ~208 | 纯逻辑安全判定：`normalize()` / `tokens()` / `rootOf()` / `isForbidden()` / `needsApproval()` / `isValidRule()` / `isStrictMode()`；常量 `FORBIDDEN_ROOTS`、`DEFAULT_SAFE_COMMANDS`、`MAX_RULE_DEPTH=2` | **否**（可直接单测） |
+| `CommandApprovalManager` | ~211 | 审批状态：`idGenerator`（`AtomicLong`，全局单调、永不复用）、`pendingById` / `pendingChains` / `pendingByPlayer`；唯一清理入口 `resolve(long, String)` | 仅透传上下文引用 |
+| `CommandChainExecutor` | ~147 | 调度执行：`executeDirect(...)`、`executeApprovedChain(...)`（daemon 线程 `MCAI-Chain-<id>`）、`runOnServerThread(...)`；常量 `MAX_CHAIN_INTERVAL=10`；内嵌 `@FunctionalInterface CommandRunner` | 是 |
+| `ApprovalNotifier` | ~150 | 广播与 UI：`notifyPendingCommand(...)` / `notifyPendingChain(...)`，组装可点击的 `[批准]` / `[拒绝]` / `[取消]` 与超时提示 | 是 |
 
-**FORBIDDEN_COMMANDS**：AI 禁止调用 MCAI 内部命令（`ai`, `aiwiki`, `aiquery`, `aiaccept`, `aireject`, `aicancel`, `aireload`, `aitest`, `aicheck`）。
+**CommandSafetyChecker**：构造时解析配置（`strictMode` / `requireApprovalCommands` / `safeCommands`）。门面在每次判定前用当前 `ModConfig` 重建实例，因此热重载立即生效。
 
-**常量**：
-- 命令链最大命令数 → `ModConfig.getMaxChainCommands()`（默认 10，范围 1-50）
-- 命令链最大间隔秒数 10 → `MAX_CHAIN_INTERVAL` 常量
+- 常量：`FORBIDDEN_ROOTS`（`ai`, `aikb`, `aiwiki`, `aiquery`, `aiaccept`, `aireject`, `aicancel`, `aireload`, `airesetprompts`, `aitest`, `aicheck`, `aiscore`, `aikill`, `aicontrol`, `aidebug`, `aipersona`, `aireview`）、`DEFAULT_SAFE_COMMANDS`（`help`, `list`, `seed`, `locate`, `version`, `data get`）、`MAX_RULE_DEPTH=2`。
+- `needsApproval` 判定顺序：空命令 → 审批；`requireApprovalCommands` 命中根 → 审批；非严格模式 → 放行；单 token 规则精确匹配根 → 放行；双 token 规则精确匹配「根 + 第一个参数」→ 放行；其余 → 审批。
+- 白名单格式校验：`isValidRule(rule)` 只接受 1-2 个 token、每个 token 匹配 `[a-z0-9_-]+`；非法规则在解析时丢弃并告警。
+- `getSafeRoots()` / `getSafeSubCommands()` 返回解析结果，供测试与诊断使用。
 
-**PendingCommand 内部类**：
-- `id` — 全局唯一
-- `future` — `CompletableFuture<String>`，等待审批后 complete
-- **requesterLevel / requesterPos / requesterRot** — 执行时使用**请求者的上下文**而非管理员上下文
+**CommandApprovalManager**：`nextId()` 分配全局唯一 ID；`registerCommand(...)` / `registerChain(...)` 写入映射并建立玩家索引；查询方法 `getCommand` / `getChain` / `isPending` / `pendingIdsOf` / `totalPendingCount` / `commandsOf` / `allCommands` / `chainsOf` / `allChains`（结果均按 `createdAt` 排序）。
 
-**PendingChain 内部类**：
-- `executing` — `volatile boolean`，标记是否正在执行
-- `executionThread` — `volatile Thread`，用于中断执行
-- `intervalSeconds` — 命令间等待秒数
+**`resolve(long id, String result)` 是唯一的清理入口**：先尝试单命令，再尝试命令链；两者都会移除 ID、移除玩家索引并完成 future，命令链额外在 `executing` 时中断执行线程。超时、拒绝、断连、取消四条竞态路径全部经此方法，确保不残留悬挂状态。辅助方法：`removeCommand` / `removeChain`（仅移除占位与索引、不改 future，供批准路径使用）、静态 `completeQuietly` / `interruptChain`、`cleanupPlayer(UUID)`（断线，文案 `[Approval cancelled] Requester disconnected`）、`cancelAll(UUID, String)`（玩家主动取消）。
 
-**executeCommand(command, player)** 完整流程：
+**CommandChainExecutor**：`executeDirect(...)` 在调用线程顺序执行（无需审批的场景）；`executeApprovedChain(...)` 在 `MCAI-Chain-<id>` daemon 线程执行并把汇总写入 `chain.future`，可被 `interruptChain` 中断；`runOnServerThread(...)` 把单条命令投递到服务端线程执行，广播执行回执、写聊天日志，并等待 `commandExecTimeoutSeconds`。真实执行通过 `CommandRunner` 回调 `CommandExecutionService.executeWithContext(...)` 完成（决定使用请求者还是控制台身份）。
+
+**ApprovalNotifier**：把待审批项广播给全服与管理员，给请求者发送 `[取消]`，给管理员发送 `[批准] [拒绝] [取消]`，超时提示使用**配置的分钟数**（`mcai.cmd.hover.timeout`）。
+
+**PendingCommand / PendingChain 内部类**（仍保留在 `CommandExecutionService` 中，字段未变）：
+
+- `PendingCommand`：`id`、`requesterId`、`requesterName`、`command`、`createdAt`、`future`、**requesterLevel / requesterPos / requesterRot**（执行时使用请求者上下文，而非管理员上下文）。
+- `PendingChain`：`id`、`requesterId`、`requesterName`、`commands`、`intervalSeconds`、`createdAt`、`future`、`executing`（`volatile`）、`executionThread`（`volatile`）。
+
+**executeCommand(command, player) 完整流程**：
 
 ```
 1. normalizeCommand(command) — 去除开头所有 /
-2. 检查 FORBIDDEN_COMMANDS
-3. needsApproval(normalizedCommand)?
-   ├─ Yes → addPendingCommand → notifyAdminsPending → future.get(3分钟)
-   │        超时 → removePending + 返回"审批超时"
+2. 空命令 → 直接返回 "§c命令不能为空"（绝不进入审批或执行）
+3. safetyChecker().isForbidden(command) → 拒绝 "forbidden: mod internal command"
+4. player != null 且 needsApproval(command)?
+   ├─ Yes → approvals.registerCommand(...) → notifier.notifyPendingCommand(...)
+   │        future.get(approvalTimeoutMinutes(), MINUTES)
+   │        超时 → approvals.resolve(id, 超时文案) → 返回 "mcai.cmd.exec.timeout"
    │        完成 → 返回执行结果
-   └─ No → server.execute() 在主线程执行
-            executeAsOp(OWNER 权限, 玩家上下文)
-            广播执行结果
-            future.get(commandExecTimeoutSeconds, 默认30秒) 等待结果
+   └─ No → chainExecutor.runOnServerThread(...)
+            server.execute() 主线程执行 executeAsOp(OWNER 权限, 请求者/控制台上下文)
+            广播执行结果 + 写聊天日志
+            等待 commandExecTimeoutSeconds（默认 30 秒）
 ```
 
-**approveCommand/admin, id**：执行时使用**请求者的上下文**（requesterLevel, requesterPos, requesterRot），而非管理员的位置。
+> 控制台（`player == null`）不进入审批分支，直接执行；审批判定仅对玩家请求生效。
 
-**needsApproval(command) 判断逻辑**：
-```
-1. 若命令 root 在 requireApprovalCommands 列表 → 需要审批
-2. 若 strictMode=true：
-   a. 检查 safeCommands 中带空格的条目（如 "data get"）→ startsWith 匹配
-   b. 检查 safeCommands 中不带空格的条目 → root.equals 匹配
-   c. 都不匹配 → 需要审批
-3. 否则不需要审批
-```
+**审批超时统一**：包内静态方法 `approvalTimeoutMinutes(ModConfig)` 是单命令与命令链**唯一**的超时来源（`getApprovalTimeoutMinutes()`，默认 10 分钟，范围 1-60），取代原先硬编码的 `future.get(3, TimeUnit.MINUTES)`。
+
+**approveCommand(admin, id)**：`removeCommand(id)` 后使用**请求者上下文**（requesterLevel / requesterPos / requesterRot）执行，再 `completeQuietly(future, result)`。
+
+**rejectCommand(admin, id)**：`removeCommand(id)` 后以 `[Approval rejected] ...` 完成 future。
+
+**submitChain(commands, interval, player)**：校验链非空、`maxChainCommands`、`interval` 在 0-`MAX_CHAIN_INTERVAL`、禁止命令与空命令；链中任一命令需要审批则整链作为**一个审批单元**（`registerChain` + `notifyPendingChain` + 配置超时 + `resolve` 清理），否则 `executeDirect(...)`。
+
+**approveChain / rejectChain**：批准时 `removeChain(id)`，通过私有的 `findPlayerById(requesterId, server)` 找请求者（已离线则以控制台身份执行）后调用 `executeApprovedChain(...)`；拒绝时经 `resolve(id, "[审批拒绝] ...")` 统一清理。
 
 **玩家取消机制**：
 - `/aicancel <id>` — 取消指定命令/链（只能取消自己的）
-- `/aicancel` — 取消最近一条（按 createdAt 时间戳排序）
-- `/aicancel all` — 取消全部
-- 执行中命令链被取消时会 interrupt 执行线程
+- `/aicancel` — 取消最近一条（按 `createdAt` 时间戳排序）
+- `/aicancel all` — 取消全部（`CommandApprovalManager.cancelAll`）
+- 全部经 `resolve(...)` 完成，执行中命令链会 interrupt 执行线程
 
-**cleanupPlayer(uuid)**：玩家断开时清理其所有待审批项。执行中命令链会 interrupt 执行线程。
+**cleanupPlayer(uuid)**：委托 `CommandApprovalManager.cleanupPlayer(uuid)`，清理该玩家全部待审批项并释放索引。
+
+**静态工具**：`isAdminOrConsole(CommandSourceStack)`、`isAdmin(ServerPlayer, MinecraftServer)`、`findPlayerByName(String, MinecraftServer)`；私有 `findPlayerById(UUID, MinecraftServer)`。
 
 **executeAsOp() 权限注入**：
 ```java
@@ -887,9 +942,9 @@ if (now - last >= intervalMs) {
 | 触发来源 | AI 审查系统 | AI 工具调用 |
 | 审批内容 | 踢出玩家 | 执行命令 |
 | 审批者 | 管理员 | 管理员 |
-| 超时行为 | **自动批准执行**（10 分钟默认） | 超时取消（3 分钟） |
+| 超时行为 | **自动批准执行**（`approvalTimeoutMinutes`，默认 10 分钟） | 超时取消（同一 `approvalTimeoutMinutes`，命令与命令链共用） |
 | ID 类型 | int（AtomicInteger） | long（AtomicLong） |
-| 存储 | ConcurrentMap<Integer, ApprovalItem> | pendingById + pendingChains + pendingByPlayer |
+| 存储 | ConcurrentMap<Integer, ApprovalItem> | `CommandApprovalManager` 的 pendingById + pendingChains + pendingByPlayer |
 | 执行方式 | Consumer<ApprovalItem> 回调 | future.complete(result) |
 
 #### 3.4.5 PenaltyHistory.java
@@ -964,11 +1019,25 @@ AI 审查解析后的违规记录：`(playerName, description, severity, suggest
 
 **文件**: [ModConfig.java](./src/main/java/com/example/mcai/config/ModConfig.java)
 
-**职责**：JSON 配置的加载、持久化、校验。约 553 行。
+**职责**：JSON 配置的加载、持久化、校验。约 648 行。
 
-**配置文件路径**：`config/mcai/config.json`
+**配置文件路径**：运行时通过**延迟解析**的 `private static Path configPath()` 得到 `config/mcai/config.json`（`FabricLoader.getInstance().getConfigDir().resolve("mcai/config.json")`）。1.7.2 起不再使用静态 `CONFIG_PATH` 字段，因此在不含 Fabric 环境的单元测试里**仅仅加载 `ModConfig` 类不会触发 `FabricLoader`**。
 
-**Gson 序列化策略**：使用 `GSON_SAVE` 排除 transient 提示词字段（`cachedSystemPrompt`, `cachedReviewPrompt`, `defaultSystemPrompt*`, `defaultReviewPrompt*`），避免提示词文件内容混入 config.json。
+**静态常量**：
+
+| 常量 | 值 | 说明 |
+|---|---|---|
+| `DEFAULT_SAFE_COMMANDS` | `help, list, seed, locate, version, data get` | 严格模式默认白名单（仅无副作用的只读命令；已移除 `say` / `title` / `tell` / `msg` / `w` / `scoreboard` / `fetchprofile`） |
+| `DEFAULT_REQUIRE_APPROVAL_COMMANDS` | `op, deop, ban, ban-ip, pardon, pardon-ip, kick, kill, damage, execute, stop, whitelist, save-all, reload` | 默认必须审批的命令根（取代原先散落的字面量） |
+
+**加载入口**：
+
+| 方法 | 说明 |
+|---|---|
+| `load()` | 委托 `load(configPath())` |
+| `load(Path path)` | 1.7.2 新增的 public 重载：从指定路径读取 JSON → `new ModConfig()` 兜底 → `validate()`，供不依赖 `FabricLoader` 的测试使用 |
+
+**Gson 序列化策略**：使用 `GSON_SAVE` 排除 `systemPrompt` / `systemPromptPath` / `reviewPromptPath` / `defaultSystemPrompt*` / `defaultReviewPrompt*` / `cachedSystemPrompt` / `cachedReviewPrompt`，避免提示词文件内容混入 config.json。
 
 **配置项分组**：
 
@@ -996,10 +1065,10 @@ AI 审查解析后的违规记录：`(playerName, description, severity, suggest
 | `enableChatInterception` | true | 聊天拦截开关 |
 | `enableCommandExecution` | true | 命令执行开关 |
 | `strictMode` | true | 严格审批模式 |
-| `requireApprovalCommands` | op, deop, ban, kick... | 需要审批的命令白名单 |
-| `safeCommands` | locate, help, list... | 免审批的安全命令（只读） |
+| `requireApprovalCommands` | op, deop, ban, ban-ip... | 需要审批的命令根列表 |
+| `safeCommands` | help, list, seed, locate, version, data get | 免审批的只读命令；规则限 1-2 个 token，每个匹配 `[a-z0-9_-]+` |
 | `aiCooldownSeconds` | 60 | 非管理员冷却时间（秒） |
-| `aiMaxConcurrent` | 3 | 非管理员最大并发数 |
+| `aiMaxConcurrent` | 3 | 非管理员最大并发数；**0 = 不限制**，负数按 0 处理，上限 1000 |
 | `apiConnectTimeoutSeconds` | 10 | API 连接超时（秒） |
 | `apiRequestTimeoutSeconds` | 60 | API 单次请求超时（秒） |
 | `apiLoopTimeoutSeconds` | 300 | Tool-call 循环总超时（秒） |
@@ -1014,7 +1083,7 @@ AI 审查解析后的违规记录：`(playerName, description, severity, suggest
 | `yellowCardThreshold` | -30 | 黄牌分数阈值 |
 | `redCardThreshold` | -60 | 红牌分数阈值（必须 < 黄牌阈值） |
 | `scoreRecoveryPerInterval` | 5 | 每周期分数恢复量 |
-| `approvalTimeoutMinutes` | 10 | 红牌审批超时 |
+| `approvalTimeoutMinutes` | 10 | 审批超时（1-60 分钟）：命令、命令链与红牌踢出**共用** |
 | `reviewApiEndpoint` | 空 → 跟随聊天系统 | 审查系统独立端点 |
 | `reviewApiKey` | 空 → 跟随聊天系统 | 审查系统独立 Key |
 | `reviewModel` | 空 → 跟随聊天系统 | 审查系统独立模型 |
@@ -1040,7 +1109,9 @@ AI 审查解析后的违规记录：`(playerName, description, severity, suggest
 **校验规则（`validate()`）**：
 - URL 格式检查、HTTP 警告、SSRF 风险警告
 - 数值边界强制修正（temperature 0-2, maxTokens 256-8192 等）
-- 列表默认值填充（requireApprovalCommands, safeCommands）
+- **`aiMaxConcurrent`：`< 0 → 0`（0 表示不限制），`> 1000 → 1000`**；不再把小于 1 的值强制为 1
+- 列表默认值填充（requireApprovalCommands → `DEFAULT_REQUIRE_APPROVAL_COMMANDS`，safeCommands → `DEFAULT_SAFE_COMMANDS`）
+- **`safeCommands` 格式校验**：`sanitizeSafeCommands()`（private）只保留 1-2 个 token、每个 token 匹配 `[a-z0-9_-]+` 的规则，非法规则丢弃并告警；若一条都不剩则回退到 `DEFAULT_SAFE_COMMANDS` 并告警
 - 提示词语言必须是 zh_cn 或 en_us
 - 红牌阈值必须严格小于黄牌阈值（`redCardThreshold = yellowCardThreshold - 30`）
 - `activePersona` 和 `personaLanguage` null 回退
@@ -1120,20 +1191,40 @@ public class SearchResult {
 
 **文件**: [SearchRouter.java](./src/main/java/com/example/mcai/kb/SearchRouter.java)
 
-**职责**：搜索路由器，异步调用 WikiSearchProvider，带超时保护。约 90 行。
+**职责**：搜索路由器，异步调用 WikiSearchProvider，带并发限制、超时中断与可识别的失败结果。约 198 行。
 
-```
-search(query, maxResults)
-  → executor.submit(wikiProvider.search)
-  → future.get(requestTimeoutMs)  // 从 ModConfig.wikiRequestTimeoutSeconds 获取
-  → 返回 Wiki 结果（错误不丢弃）或空结果
-```
+**线程池与并发**：
+- `ThreadPoolExecutor(core=0, max=16, 60s keepAlive, SynchronousQueue, AbortPolicy)`，daemon 线程名 `MCAI-SearchRouter`。
+- 外层再用公平的 `Semaphore(4)`（`DEFAULT_MAX_CONCURRENT=4`）限制同时在途的 Wiki 调用数；`DEFAULT_MAX_THREADS=16` 是卡死线程的硬上限。
+- core=0 + `SynchronousQueue`：空闲线程会被回收；全部繁忙时继续创建直到 16 个，超过上限直接拒绝（AbortPolicy），由 `guardedCall` 转成失败结果，而不是无限排队。
 
-**线程池**：`ThreadPoolExecutor(1-4 threads, queue 16)`，core 1 / max 4 / queue 16，daemon 模式，线程名 `MCAI-SearchRouter`。
+**失败语义**：私有 `Guarded<T>` + `Failure{TIMEOUT, REJECTED, ERROR, INTERRUPTED}` 把每次受保护调用包装为「有值」或「带失败原因」。
 
-**⚠️ 重要**：线程池在 `SERVER_STOPPING` 时 `shutdownNow()`，进入新世界时必须重建。`MCAIMod.reloadConfig()` 和 `SERVER_STARTED` 事件中都执行了重建。
+| 场景 | 处理 |
+|---|---|
+| `future.get(requestTimeoutMs)` 超时 | `future.cancel(true)` **中断在途 Wiki 任务**，返回 `Failure.TIMEOUT` |
+| `Semaphore.tryAcquire()` 失败（并发上限） | `Failure.REJECTED`，不提交任务 |
+| `RejectedExecutionException`（线程池饱和） | `Failure.REJECTED` |
+| `ExecutionException` | `Failure.ERROR`（记录 cause） |
+| 调用线程被中断 | `cancelQuietly(future)` 后**重新置位调用线程的中断标志**，返回 `Failure.INTERRUPTED` |
 
-**read(title)**：单条目读取，同样走线程池 + 可配置超时。
+**search(query, maxResults)**：空 query 返回 `SearchResult.empty`；受保护调用失败时返回 `SearchResult.error(name(), ...)`（与「搜到 0 条」可区分，让上层放弃搜索并统一提示）；Wiki 自身返回 error 时原样返回、不丢弃；成功但 0 条返回 `SearchResult.empty`。
+
+**read(title)**：同样走受保护调用；`TIMEOUT` 返回 `Wiki 读取超时: <title>`，其余失败返回 `Wiki 读取失败: <title>`。
+
+**超时来源**：`ModConfig.wikiRequestTimeoutSeconds`（默认 8 秒）。
+
+**构造函数**：
+
+| 构造 | 说明 |
+|---|---|
+| `SearchRouter(ModConfig, SearchProvider)` | 生产路径，超时取配置 |
+| `SearchRouter(SearchProvider, long requestTimeoutMs)` | 测试用，使用默认并发/线程上限 |
+| `SearchRouter(SearchProvider, long, int maxConcurrent, int maxThreads)` | 1.7.2 新增 4 参测试构造，可自定义并发与线程上限 |
+
+**shutdown()**：`executor.shutdown()` → 5 秒内未终止则 `shutdownNow()`；被中断时同样 `shutdownNow()` 并恢复中断标志。`getExecutor()` 供 `/aikb` 异步执行使用。
+
+**⚠️ 重要**：线程池在 `SERVER_STOPPING` 时关闭，进入新世界时必须重建。`MCAIMod.reloadConfig()` 和 `SERVER_STARTED` 事件中都执行了重建。
 
 #### 3.6.4 WikiSearchProvider.java
 
@@ -1195,10 +1286,12 @@ implements ModMenuApi {
 **UI 分组**：
 1. **AI 连接** — endpoint, apiKey, model
 2. **AI 参数** — triggerPrefix, maxTokens, temperature, context, thinkingLevel, maxToolCalls, 兼容模式, Wiki 语言
-3. **行为控制** — 聊天拦截, 命令执行, 严格模式, 非管理员冷却/并发
+3. **行为控制** — 聊天拦截, 命令执行, 严格模式, 非管理员冷却/并发（新增 `mcai.config.max_concurrent` 字段与 `mcai.config.tip.max_concurrent` 提示，说明 0 = 不限制）
 4. **审查系统** — 自动审查, 审查参数（周期/阈值/恢复量/超时）, 独立模型配置
 5. **人格系统** — 当前人格, 人格语言
 6. **提示词** — system/review prompt 文件路径, 提示词语言
+
+**数字输入 + 提示辅助**：新增 `private EditBox nt(int x, int y, int val, String tooltipKey)`，在原有 `n(...)`（数字输入框）基础上附加 tooltip；审批超时与并发上限两个字段使用它。
 
 **保存后自动执行 `/aireload`** — 通过 `minecraft.player.connection.sendCommand("aireload")` 通知服务器重载。
 
@@ -1231,7 +1324,8 @@ ChatHandler.handleAIQuery(player, "给我一把钻石剑")
     ├─ 非管理员限频检查 + lastAICallTime/并发计数器更新
     ├─ history.computeIfAbsent() —— 获取玩家对话历史
     ├─ animation.start() —— 发送"思考中"动画
-    └─ aiExecutor.submit(() → ...)
+    ├─ lifecycleGate.capture() —— 捕获当前世界生命周期代号
+    └─ aiExecutor.submit(() → ...) 并把 Future 登记进 inFlightRequests
         │
         ▼
     在线程池中:
@@ -1263,7 +1357,8 @@ ChatHandler.handleAIQuery(player, "给我一把钻石剑")
         └─ 返回最终文本响应 ApiResult.ok(content)
         │
         ▼
-    server.execute() 主线程:
+    server.execute() 主线程（回调内再次校验 isCurrent(lifecycle)；
+    代号不匹配 → 整段丢弃：不广播、不写日志、不写历史）:
         ├─ animation.done()
         ├─ handleResponse() —— 安全检查（AI 回复不能以 / 开头）
         ├─ broadcastSystemMessage() —— 广播 AI 回复
@@ -1279,50 +1374,54 @@ AI: execute_minecraft_command("op Notch")
     ▼
 ToolDispatcher.dispatch() → CommandExecutionService.executeCommand()
     ├─ normalizeCommand() → "op Notch"
-    ├─ FORBIDDEN_COMMANDS 检查 → 通过
+    └─ 空命令检查 → safetyChecker().isForbidden() → 通过
     │
     ▼
-needsApproval("op Notch")
-    ├─ root = "op"
-    ├─ requireApprovalCommands.contains("op") → true
+CommandSafetyChecker.needsApproval("op Notch")
+    ├─ tokens = ["op", "notch"]
+    ├─ requireApprovalCommands 命中根 "op" → true
     └─ return true
     │
     ▼
-addPendingCommand(player, "op Notch")
-    ├─ id = idGenerator.getAndIncrement()
+CommandApprovalManager.registerCommand(player, "op Notch")
+    ├─ id = idGenerator.getAndIncrement()  — 全局唯一、单调递增、永不复用
     ├─ 创建 PendingCommand（含 requester 上下文）
     ├─ pendingById.put(id, pending)
-    ├─ pendingByPlayer.computeIfAbsent().add(id)
-    └─ return pending
+    └─ pendingByPlayer 索引该 id
     │
     ▼
-notifyAdminsPending(pending, server)
+ApprovalNotifier.notifyPendingCommand(pending, server, timeoutMinutes)
     ├─ broadcastSystemMessage() —— 广播审批请求
     ├─ 记录聊天日志
     ├─ 给请求者发送 [取消] 点击按钮
-    └─ 给所有管理员发送 [批准] [拒绝] [取消] 点击按钮
+    └─ 给所有管理员发送 [批准] [拒绝] [取消] 点击按钮 + 超时提示
     │
     ▼
-future.get(3, TimeUnit.MINUTES) 等待
+future.get(approvalTimeoutMinutes(), MINUTES) 等待（取自配置，默认 10 分钟）
     │
-    ├─ 3分钟内管理员 /aiaccept <id>
-    │   └─ approveCommand() → executeAsOp(OWNER 权限, **请求者上下文**)
-    │       └─ future.complete(result)
+    ├─ 管理员 /aiaccept <id>
+    │   └─ approveCommand() → removeCommand(id)
+    │       → executeAsOp(OWNER 权限, **请求者上下文**) → completeQuietly(future, result)
     │
     ├─ 管理员 /aireject <id>
-    │   └─ rejectCommand() → future.complete("[Approval rejected] ...")
+    │   └─ rejectCommand() → removeCommand(id) → future.complete("[Approval rejected] ...")
     │
     ├─ 玩家 /aicancel <id>
-    │   └─ cancelByPlayer() → future.complete("[玩家取消] ...")
+    │   └─ cancelByPlayer() → approvals.resolve(id, "[玩家取消] ...")
     │
     ├─ 玩家断开
-    │   └─ cleanupPlayer() → future.complete("[Approval cancelled] ...")
+    │   └─ approvals.cleanupPlayer(uuid) → resolve(id, "[Approval cancelled] ...")
     │
     └─ 超时
-        └─ future.get() 抛 TimeoutException → 返回 "审批超时"
+        └─ future.get() 抛 TimeoutException → approvals.resolve(id, 超时文案)
+            → 返回 "mcai.cmd.exec.timeout"
     │
     ▼
 原始请求线程从 future.get() 返回 → 继续 AI 对话循环
+
+> `resolve(id, result)` 是唯一清理入口：移除 ID、移除玩家索引、完成 future，
+> 命令链额外中断执行线程。超时 / 拒绝 / 取消 / 断连四路竞态因此只产生一个结果，
+> 且不残留任何悬挂状态。
 ```
 
 #### 4.1.3 行为审查周期
@@ -1385,24 +1484,26 @@ ReviewEngine.run()
 玩家: /aicancel              (无参数 → 取消最近一条)
   └─ CommandRegistry.createCancelCommand()
       └─ cmdExec.cancelLatestByPlayer(player)
-          ├─ 从 pendingByPlayer.get(uuid) 获取该玩家所有待审批 ID
+          ├─ approvals.pendingIdsOf(uuid) 获取该玩家所有待审批 ID
           ├─ 遍历 pendingById / pendingChains 找 createdAt 最大的
           └─ cancelByPlayer(player, id)
 
 玩家: /aicancel 123          (指定 ID)
   └─ cmdExec.cancelByPlayer(player, 123)
-      ├─ pendingById.get(id) → 单命令
+      ├─ approvals.getCommand(id) → 单命令
       │   ├─ 校验 requesterId.equals(player.getUUID())
-      │   ├─ pendingById.remove(id) + pendingByPlayer cleanup
-      │   └─ future.complete("[玩家取消] ...")
+      │   └─ approvals.resolve(id, "[玩家取消] ...")
+      │       （移除 ID + 玩家索引 + complete future）
       │
-      └─ pendingChains.get(id) → 命令链
-          ├─ 同上权限 + 中断执行线程 chain.executionThread.interrupt()
-          └─ future.complete("[玩家取消] ...")
+      └─ approvals.getChain(id) → 命令链
+          ├─ 同上权限校验
+          └─ approvals.resolve(id, "[玩家取消] ...")
+              （额外中断执行线程 chain.executionThread.interrupt()）
 
 玩家: /aicancel all           (取消全部)
   └─ cmdExec.cancelAllByPlayer(player)
-      └─ 遍历该玩家所有待审批 ID，逐个清理并 future.complete()
+      └─ approvals.cancelAll(uuid, "[玩家取消] ...")
+          — 遍历该玩家所有待审批 ID 逐个 resolve，并清空玩家索引
 ```
 
 #### 4.1.5 配置热重载链路
@@ -1426,7 +1527,7 @@ reloadConfig() 执行链:
   4. config.getReviewPrompt()
   5. aiClient = new OpenAIClient(config) — 重建聊天系统 AI 客户端
   6. reviewClient = new OpenAIClient(config, reviewEndpoint, reviewKey, reviewModel)
-  7. searchRouter.shutdown() + 重建      — 关闭旧线程池，创建新 ThreadPoolExecutor(1-4 threads, queue 16)
+  7. searchRouter.shutdown() + 重建      — 关闭旧线程池，创建新 ThreadPoolExecutor(0-16, SynchronousQueue) + Semaphore(4)
   8. toolDispatcher = new ToolDispatcher(searchRouter, cmdExec, this)
   9. chatHandler.setToolDispatcher(td)    — 更新 volatile 引用（避免 ChatHandler 持有旧 ToolDispatcher）
   10. chatReviewSystem.reloadConfig()    — 间隔变化时重建调度器
@@ -1454,11 +1555,16 @@ handler.ChatHandler  behavior.ReviewEngine  handler.ChatHandler.handleConsoleAIQ
     │                   │
     │       ┌──────────┼──────────┐
     │       ▼          ▼          ▼
-    │  CommandExec  kb.SearchRouter  (其他 8 个工具)
-    │  utionService
-    │       │
-    │       ▼
-    │  behavior.AdminApprovalQueue (审批独立于此)
+    │  CommandExecutionService  kb.SearchRouter  (其他 8 个工具)
+    │       │  （门面）
+    │       ├─► CommandSafetyChecker   (纯逻辑，无 MC 依赖)
+    │       ├─► CommandApprovalManager (全局 ID + resolve 统一清理)
+    │       ├─► CommandChainExecutor   (执行调度)
+    │       └─► ApprovalNotifier       (广播 + 按钮)
+    │
+    │  ChatHandler ──► AiLifecycleGate (旧世界回调隔离)
+    │
+    │  behavior.AdminApprovalQueue (红牌审批独立于此)
     │
     ├─ behavior.ChatReviewSystem ──► behavior.ReviewEngine
     │         │                          │
@@ -1483,7 +1589,13 @@ MCAIMod (单例服务定位器)
 ├── OpenAIClient reviewClient (volatile)
 ├── SearchRouter searchRouter (volatile)
 │   └── WikiSearchProvider (按 wikiLanguage 创建)
-├── CommandExecutionService cmdExec
+├── CommandExecutionService cmdExec (门面)
+│   ├── CommandApprovalManager approvals
+│   │   └── pendingById / pendingChains / pendingByPlayer / idGenerator
+│   ├── CommandChainExecutor chainExecutor (回调 executeAsOp)
+│   ├── ApprovalNotifier notifier
+│   └── CommandSafetyChecker (每次判定按当前 config 重建，不长期持有)
+├── AiLifecycleGate lifecycleGate (final; SERVER_STARTED / SERVER_STOPPING 中 advance())
 ├── ToolDispatcher toolDispatcher (volatile)
 │   ├── searchRouter (SearchProvider 接口)
 │   ├── cmdExec
@@ -1494,7 +1606,8 @@ MCAIMod (单例服务定位器)
 │   ├── contextBuilder (PlayerContextBuilder)
 │   ├── cmdExec
 │   ├── toolDispatcher (volatile, setToolDispatcher 可更新)
-│   └── aiExecutor (ThreadPoolExecutor, 4~8 线程)
+│   ├── aiExecutor (ThreadPoolExecutor, 4~8 线程)
+│   └── inFlightRequests + requestSeq (在途请求登记 / cancelInFlightRequests)
 ├── CommandRegistry cmdReg
 │   ├── chatHandler
 │   └── cmdExec
@@ -1520,8 +1633,9 @@ MCAIMod (单例服务定位器)
   │     └── 内部调用 aiClient.chat() → HTTP 请求
   │          └── 调用 toolExecutor → ToolDispatcher → 同步执行
   │
-  ├─── MCAI-SearchRouter (1-4 threads, queue 16, daemon) ← SearchRouter.executor
-  │     └── WikiSearchProvider.search() → HTTP 请求 (8s 超时)
+  ├─── MCAI-SearchRouter (ThreadPoolExecutor 0-16, SynchronousQueue, daemon) ← SearchRouter.executor
+  │     ├── Semaphore(4) 限制并发；超时 → future.cancel(true) 中断在途任务
+  │     └── WikiSearchProvider.search() → HTTP 请求 (wikiRequestTimeoutSeconds, 默认 8s)
   │
   ├─── MCAI-UI (单线程 Scheduler, daemon) ← ThinkingAnimation.scheduler
   │     └── 定时发送 ActionBar 动画
@@ -1534,8 +1648,8 @@ MCAIMod (单例服务定位器)
   │     ├── WatchService.take() 循环
   │     └── 兜底轮询 scheduleAtFixedRate(5s)
   │
-  └─── MCAI-Chain-{id} (临时线程, daemon) ← CommandExecutionService.approveChain()
-        └── 命令链执行, 可被 interrupt() 取消
+  └─── MCAI-Chain-{id} (临时线程, daemon) ← CommandChainExecutor.executeApprovedChain()
+        └── 命令链执行, 可被 CommandApprovalManager.interruptChain() 取消
 ```
 
 ---
@@ -1551,7 +1665,7 @@ MCAIMod (单例服务定位器)
   │   └─ MCAIMod.onInitialize() [◆ 只调用一次]
   │       ├─ ModConfig.load() → config/mcai/config.json
   │       ├─ PromptLoader.load() → system_prompt.txt / review_prompt.txt
-  │       ├─ new SearchRouter(config, wikiProvider) → 创建 ThreadPoolExecutor(1-4 threads, queue 16)
+  │       ├─ new SearchRouter(config, wikiProvider) → ThreadPoolExecutor(0-16, SynchronousQueue) + Semaphore(4)
   │       ├─ new OpenAIClient(config)
   │       ├─ new OpenAIClient(config, reviewEndpoint, reviewKey, reviewModel)
   │       ├─ new PersonaManager() → 提取内置 JSON + refreshPersonaList()
@@ -1560,7 +1674,7 @@ MCAIMod (单例服务定位器)
   │       ├─ new ToolDispatcher(searchRouter, cmdExec, this)
   │       ├─ new ChatHandler(...)
   │       ├─ new CommandRegistry(chatHandler, cmdExec)
-  │       ├─ CommandRegistrationCallback → 注册 15 个 /ai* 命令
+  │       ├─ CommandRegistrationCallback → 注册 14 个 /ai* 命令
   │       ├─ ServerPlayConnectionEvents.DISCONNECT → chatHandler.onPlayerDisconnect
   │       ├─ ServerLifecycleEvents.SERVER_STARTED → (待触发)
   │       ├─ ServerLifecycleEvents.SERVER_STOPPING → (待触发)
@@ -1569,6 +1683,8 @@ MCAIMod (单例服务定位器)
   │       └─ new PlayerBehaviorTracker(config) → scores.json load()
   │
   ├─ SERVER_STARTED 事件 [◆ 每次进入世界触发]
+  │   ├─ lifecycleGate.advance() — 上一世界的在途 AI 请求全部失效
+  │   ├─ chatHandler.cancelInFlightRequests() — 取消未完成的 AI 请求
   │   ├─ chatLog.clear() — 防止跨世界消息泄漏
   │   ├─ searchRouter.shutdown() + new SearchRouter(...) — 重建线程池
   │   ├─ new ToolDispatcher(searchRouter, cmdExec, this)
@@ -1590,6 +1706,8 @@ MCAIMod (单例服务定位器)
   │  └───────────────────────────────────────────────────┘
   │
   └─ SERVER_STOPPING 事件 [◆ 每次退出世界触发]
+      ├─ lifecycleGate.advance() — 旧世界的在途 AI 回复立即失效
+      ├─ chatHandler.cancelInFlightRequests() — 取消全部在途 AI 请求
       ├─ chatReviewSystem.stop() → reviewScheduler.shutdown()
       ├─ behaviorTracker.saveImmediate() → scores.json 持久化
       ├─ debugLogger.stop() → 重置 enabled + 关闭 BufferedWriter
@@ -1608,6 +1726,9 @@ MCAIMod (单例服务定位器)
 | ChatLog 跨世界泄漏 | ChatLog 是长生命周期单例，退出世界时未清空 | SERVER_STARTED 中 chatLog.clear() |
 | AIDebugLogger 静默失败 | enabled 标志未在 SERVER_STOPPING 重置，BufferedWriter 泄漏 | SERVER_STOPPING 中 debugLogger.stop() |
 | Reload 后 /aikb 还是旧 SearchRouter | CommandRegistry 直接引用 ChatHandler，而 ChatHandler 需要同步 | reloadConfig 同时重建 ToolDispatcher + setToolDispatcher |
+| 旧世界的 AI 回复写入新世界 | AI 请求可能跨世界返回，回调缺少生命周期校验 | **AiLifecycleGate**：提交时 `capture()`，写回前 `isCurrent()`（worker 线程 + `server.execute` 回调各校验一次）；`SERVER_STARTED` / `SERVER_STOPPING` 均 `advance()` 并 `cancelInFlightRequests()` |
+| 严格模式白名单前缀绕过（`data getevil`） | 旧实现用 `command.toLowerCase().startsWith(safe)` 匹配 | 改为 `CommandSafetyChecker` 分词后**精确匹配**（根，或根 + 第一个参数），并对规则做 1-2 token 格式校验 |
+| 审批超时提示与真实等待不一致 | 真实等待硬编码 3 分钟，而配置与 UI 提示另有取值 | 单命令与命令链统一读 `approvalTimeoutMinutes`；超时/拒绝/取消/断连统一走 `resolve(id, result)` |
 
 ---
 
@@ -1657,7 +1778,7 @@ MCAIMod (单例服务定位器)
 
 ```bash
 # 1. 将 JAR 放入 mods/ 目录
-cp build/libs/mcai-26.1.2-1.7.0-beta.3.jar minecraft_server/mods/
+cp build/libs/mcai-26.1.2-1.7.2-alpha.1.jar minecraft_server/mods/
 
 # 2. 首次启动后配置文件自动生成
 #    config/mcai/config.json       —— 主配置
@@ -1730,10 +1851,10 @@ config/mcai/
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `strictMode` | true | 严格模式（非 safeCommands 的命令全部需要审批） |
-| `requireApprovalCommands` | op, deop, ban, kick... | 必须审批的命令白名单 |
-| `safeCommands` | locate, help, list, data get... | 免审批安全命令 |
+| `requireApprovalCommands` | op, deop, ban, ban-ip... | 必须审批的命令根列表 |
+| `safeCommands` | help, list, seed, locate, version, data get | 免审批只读命令（规则必须是 1-2 个 token） |
 | `aiCooldownSeconds` | 60 | 非管理员冷却（秒） |
-| `aiMaxConcurrent` | 3 | 非管理员最大并发数 |
+| `aiMaxConcurrent` | 3 | 非管理员最大并发数（0 = 不限制） |
 | `apiConnectTimeoutSeconds` | 10 | API 连接超时（秒） |
 | `apiRequestTimeoutSeconds` | 60 | API 单次请求超时（秒） |
 | `apiLoopTimeoutSeconds` | 300 | Tool-call 循环总超时（秒） |
@@ -1749,7 +1870,7 @@ config/mcai/
 | `yellowCardThreshold` | -30 | 黄牌分数阈值（警告） |
 | `redCardThreshold` | -60 | 红牌分数阈值（踢出审批） |
 | `scoreRecoveryPerInterval` | 5 | 每周期恢复量（cap at 0） |
-| `approvalTimeoutMinutes` | 10 | 红牌审批超时（超时自动批准） |
+| `approvalTimeoutMinutes` | 10 | 命令 / 命令链 / 红牌踢出**共用**的审批超时；命令超时取消，红牌超时自动批准 |
 | `reviewApiEndpoint` / `reviewApiKey` / `reviewModel` | 空 | 独立审查模型配置（空=跟随聊天系统） |
 
 **知识库 / 人格 / 提示词**
@@ -1792,6 +1913,64 @@ config/mcai/
 
 ---
 
+## 9. v1.7.2-alpha.1 安全与可靠性加固
+
+> 1.7.2 是在 `1.7.1` 正式版之上的一次 P0/P1 加固，属于**本地开发构建（未发布）**。
+> 主题：收紧命令白名单语义、统一审批超时与清理、隔离跨世界 AI 回调、提升搜索路由可靠性。
+
+### 9.1 严格模式白名单收紧（P0）
+
+| 项 | 1.7.1 | 1.7.2 |
+|---|---|---|
+| 默认白名单 | `locate, seed, list, help, say, title, tell, msg, w, fetchprofile, scoreboard, version, data get` | `help, list, seed, locate, version, data get` |
+| 匹配方式 | 字符串前缀 `command.toLowerCase().startsWith(safe)` | 分词后精确匹配：单 token 规则匹配根；双 token 规则匹配「根 + 第一个参数」 |
+| 规则校验 | 无 | 1-2 个 token，每个匹配 `[a-z0-9_-]+`；非法规则丢弃并告警；全部非法则回退默认 |
+| 空命令 | 可能进入执行流程 | 一律需要审批，`executeCommand` 立即返回 `§c命令不能为空` |
+
+- 移除 `say` / `title` / `tell` / `msg` / `w` / `fetchprofile` / `scoreboard`：它们会发送消息、展示标题或修改计分板，属于有副作用的操作，必须走审批。
+- `data get` 是显式的二级规则，只放行 `data get ...`；其他 `data` 子命令（如 `data merge`）仍需审批。
+- 修复旧实现的前缀绕过：`data get` 规则过去也会放行 `data getevil`。
+- 管理员仍可通过 `safeCommands` 扩展白名单，但每条规则都要经过格式校验。
+- 同步补齐 Mod 内部命令禁用列表：新增 `aikb` / `aikill` / `aicontrol` / `aidebug` / `aipersona` / `airesetprompts` / `aireview` / `aiscore`，
+  使其覆盖 `CommandRegistry` / `ReviewCommandRegistry` 注册的全部命令根（详见附录 C.1）。
+
+### 9.2 审批超时统一与唯一清理入口（P0）
+
+- 单命令与命令链**都**读取 `ModConfig.getApprovalTimeoutMinutes()`（默认 10 分钟，范围 1-60），取代硬编码的 `future.get(3, TimeUnit.MINUTES)`；包内静态 `CommandExecutionService.approvalTimeoutMinutes(ModConfig)` 是唯一取值来源。
+- `CommandApprovalManager.resolve(long id, String result)` 是唯一清理入口：移除 ID、移除玩家索引、完成 future；命令链若在执行则中断执行线程。超时 / 拒绝 / 取消 / 断连四条竞态路径全部走它，避免状态残留，也保证「只有一个赢家」。
+- i18n：`mcai.cmd.exec.timeout` 与新增的 `mcai.cmd.chain.timeout` 均接收 `%s` 分钟数；`mcai.cmd.hover.timeout` 为 ` §7(%s分钟超时)` / ` §7(%smin timeout)`，界面提示与真实等待一致。
+- 附带效果：命令审批的默认等待时间由 3 分钟变为 **10 分钟**（与红牌审批同一配置项）。
+
+### 9.3 AI 回调生命周期隔离（P1）
+
+- 新增 `AiLifecycleGate`（`AtomicLong generation`）：`current()` / `capture()` / `advance()` / `isCurrent(long)` / `runIfCurrent(long, Runnable)`。
+- `MCAIMod` 持有 `final AiLifecycleGate lifecycleGate`，在 `SERVER_STARTED` 与 `SERVER_STOPPING` 中 `advance()`，并同时调用 `chatHandler.cancelInFlightRequests()`。
+- `ChatHandler` 新增 `inFlightRequests`（`ConcurrentMap<Long, Future<?>>`）与 `requestSeq`；`cancelInFlightRequests()` 取消所有未完成请求（`killAIThreads()` 也会调用），`getInFlightRequestCount()` 供测试与诊断。
+- 每个 AI 请求在提交时 `capture()`，在写回聊天日志 / 对话历史 / 玩家消息前，于 worker 线程和 `server.execute(...)` 回调内**各校验一次** `isCurrent(...)`；失败则整段丢弃。`handleConsoleAIQuery` 使用同一守卫。
+- 效果：退出世界、切换世界或重启服务器后，旧请求的回复不会污染新世界。
+
+### 9.4 搜索路由可靠性（P1）
+
+`SearchRouter` 重写：`ThreadPoolExecutor(core=0, max=16, 60s, SynchronousQueue, AbortPolicy)` + 公平 `Semaphore(4)`；超时 `future.cancel(true)` 中断在途任务；并发上限/线程池饱和转成可识别的失败结果（搜索返回 `SearchResult.error(...)`，读取返回 `Wiki 读取超时: <title>` / `Wiki 读取失败: <title>`），而不是静默空结果或悬挂；`InterruptedException` 取消任务并**重新置位调用线程的中断标志**。新增 4 参测试构造 `(SearchProvider, long, int, int)`。
+
+### 9.5 配置与测试
+
+- `ModConfig`：静态 `CONFIG_PATH` 字段改为延迟 `configPath()` 方法；新增 `public static ModConfig load(Path)` 重载；新增 `DEFAULT_REQUIRE_APPROVAL_COMMANDS`；`aiMaxConcurrent` 语义改为 `< 0 → 0`、`> 1000 → 1000`（**0 = 不限制**）。
+- 客户端 GUI 新增 `mcai.config.max_concurrent` 字段与 `mcai.config.tip.max_concurrent` 提示，并新增数字输入 + tooltip 辅助方法 `nt(...)`。
+- 新增 5 个测试类（共 77 个 `@Test`）：
+
+| 测试类 | `@Test` 数 | 覆盖 |
+|---|---|---|
+| `CommandSafetyCheckerTest` | 26 | 白名单精确匹配、前缀绕过、`data get` 二级规则、副作用命令需审批、规则校验、禁用命令 |
+| `CommandApprovalManagerTest` | 20 | ID 全局唯一/不复用、`resolve` 清理与幂等、超时 vs 拒绝竞态、断连 vs 取消竞态、命令链中断、查询排序 |
+| `ModConfigApprovalTest` | 19 | `aiMaxConcurrent=0` 语义、审批超时取值、白名单默认值与格式校验（走 `load(Path)`） |
+| `SearchRouterTimeoutTest` | 6 | 连续超时不耗尽线程、调用方中断保留、并发上限/饱和返回可识别失败 |
+| `ChatLifecycleIsolationTest` | 6 | 世界切换后旧回复不写入聊天日志/历史/玩家消息、新世界请求正常、控制台同样受保护 |
+
+- 全量统计：**208 个 `@Test`，16 个测试类**（`src/test/`，JUnit 5；新增测试不依赖 Mockito）。
+
+---
+
 ## 附录 A：AI 工具定义清单
 
 AI 通过 `buildToolDefinitions()` 注册 10 个工具：
@@ -1817,21 +1996,30 @@ AI 通过 `buildToolDefinitions()` 注册 10 个工具：
 
 | 审批类型 | 超时 | 超时行为 | 取消方式 |
 |---|---|---|---|
-| 命令审批（execute_minecraft_command） | 3 分钟 | **取消**（返回 "审批超时"） | `/aicancel <id>` 或断开连接 |
-| 命令链审批（execute_command_chain） | 3 分钟 | **取消** | `/aicancel <id>` 或断开连接 |
-| 红牌踢出（AdminApprovalQueue） | 10 分钟（可配置） | **自动批准执行** | `/aireview reject <id>` |
+| 命令审批（execute_minecraft_command） | `approvalTimeoutMinutes`（默认 10 分钟，范围 1-60） | **取消**（`resolve()` 清理后返回 `mcai.cmd.exec.timeout`） | `/aicancel <id>` 或断开连接 |
+| 命令链审批（execute_command_chain） | 同上（命令与命令链共用同一取值） | **取消**（`resolve()` 清理并中断执行中命令链，返回 `mcai.cmd.chain.timeout`） | `/aicancel <id>` 或断开连接 |
+| 红牌踢出（AdminApprovalQueue） | 同上 `approvalTimeoutMinutes` | **自动批准执行** | `/aireview reject <id>` |
 
 **关键区别**：AI 工具调用的审批超时是「温和取消」（不再执行），而行为审查的红牌审批超时是「自动批准」（默认管理员不在时也执行踢出）。
+
+**1.7.2 变化**：命令 / 命令链审批不再硬编码 3 分钟，改为读取 `approvalTimeoutMinutes`（与红牌审批同一配置项），默认等待因此由 3 分钟变为 **10 分钟**；界面超时提示与真实等待由同一取值驱动。
 
 ---
 
 ## 附录 C：命令安全矩阵
 
-### C.1 FORBIDDEN_COMMANDS（AI 禁止调用）
+### C.1 FORBIDDEN_ROOTS（AI 禁止调用，`CommandSafetyChecker.FORBIDDEN_ROOTS`）
 
 ```
-ai, aiwiki, aiquery, aiaccept, aireject, aicancel, aireload, aitest, aicheck
+ai, aikb, aiwiki, aiquery, aiaccept, aireject, aicancel, aireload, airesetprompts,
+aitest, aicheck, aiscore, aikill, aicontrol, aidebug, aipersona, aireview
 ```
+
+> 该列表必须覆盖 `CommandRegistry` / `ReviewCommandRegistry` 注册的**全部** Mod 命令根。
+> v1.7.2 补齐了原先遗漏的 `aikb` / `aikill` / `aicontrol` / `aidebug` / `aipersona` /
+> `airesetprompts` / `aireview` / `aiscore` —— 遗漏时 AI 可通过 `execute_minecraft_command`
+> 直接触发 `/aikill`、`/aireload`、`/airesetprompts` 等危险运维命令。
+> `aiwiki` / `aicheck` 为历史遗留名称，保留以防旧配置或别名声效。
 
 ### C.2 requireApprovalCommands（必须审批）
 
@@ -1842,20 +2030,24 @@ op, deop, ban, ban-ip, pardon, pardon-ip, kick, kill, damage, execute, stop, whi
 ### C.3 safeCommands（严格模式下免审批）
 
 ```
-locate, seed, list, help, say, title, tell, msg, w, fetchprofile, scoreboard, version, data get
+help, list, seed, locate, version, data get
 ```
 
-### C.4 严格模式判断逻辑
+与 `ModConfig.DEFAULT_SAFE_COMMANDS` / `CommandSafetyChecker.DEFAULT_SAFE_COMMANDS` 一致。已移除 `say` / `title` / `tell` / `msg` / `w` / `fetchprofile` / `scoreboard` —— 它们会发送消息、展示标题或修改计分板，属于有副作用的操作，必须走审批。`data get` 是显式的二级规则，只放行 `data get ...`，其他 `data` 子命令（如 `data merge`）仍需审批。
+
+### C.4 严格模式判断逻辑（分词精确匹配）
 
 ```
 needsApproval(command):
-  1. root ∈ requireApprovalCommands → true
+  0. tokens 为空（空 / 纯空白命令） → true
+  1. root ∈ requireApprovalCommands → true          // 审批名单优先于白名单
   2. strictMode = false → false
-  3. 对每个 safeCommand:
-       - 含空格: command.toLowerCase().startsWith(safe) → false
-       - 不含空格: root.equals(safe) → false
-  4. 否则 → true
+  3. root ∈ safeRoots（单 token 规则） → false
+  4. tokens.size() >= 2 且 tokens[1] ∈ safeSubCommands[root]（双 token 规则） → false
+  5. 否则 → true
 ```
+
+**与旧实现的差异**：旧实现用 `command.toLowerCase().startsWith(safe)` 做前缀匹配，导致 `data get` 规则同时放行 `data getevil`。现改为分词后的精确匹配：单 token 规则只匹配命令根，双 token 规则匹配「根 + 第一个参数」；规则本身还必须是 1-2 个 token（`[a-z0-9_-]+`），否则会在 `CommandSafetyChecker.parseSafeCommands()` 与 `ModConfig.sanitizeSafeCommands()` 中被丢弃并告警。
 
 ---
 
@@ -1865,9 +2057,11 @@ needsApproval(command):
 
 | 数据结构 | 类型 | 用途 |
 |---|---|---|
-| `pendingById` | `ConcurrentMap<Long, PendingCommand>` | 待审批单命令索引 |
-| `pendingChains` | `ConcurrentMap<Long, PendingChain>` | 待审批命令链索引 |
-| `pendingByPlayer` | `ConcurrentMap<UUID, Set<Long>>` | 玩家 → 待审批 ID 集合 |
+| `pendingById` | `ConcurrentMap<Long, PendingCommand>` | 待审批单命令索引（`CommandApprovalManager`） |
+| `pendingChains` | `ConcurrentMap<Long, PendingChain>` | 待审批命令链索引（`CommandApprovalManager`） |
+| `pendingByPlayer` | `ConcurrentMap<UUID, Set<Long>>` | 玩家 → 待审批 ID 集合（`CommandApprovalManager`） |
+| `idGenerator` | `AtomicLong` | 全局唯一递增 ID（`CommandApprovalManager`，从 1 开始，永不复用） |
+| `inFlightRequests` | `ConcurrentMap<Long, Future<?>>` | 在途 AI 请求（ChatHandler），停服 / 切世界时取消 |
 | `history` | `ConcurrentHashMap<UUID, List<ChatMessage>>` | 每玩家对话历史，value 为 `Collections.synchronizedList(new LinkedList<>())` |
 | `lastAICallTime` | `ConcurrentMap<UUID, Long>` | 非管理员冷却时间戳 |
 | `scores` / `lastRecoveryTime` | `ConcurrentHashMap<UUID, Integer/Long>` | 行为分数持久化 |
@@ -1885,7 +2079,8 @@ needsApproval(command):
 | `config` | MCAIMod | reloadConfig 更新 |
 | `aiClient` / `reviewClient` | MCAIMod | reloadConfig 重建 |
 | `chatLog.cachedPeek` / `chatLog.dirty` | ChatLog | 脏标记缓存 |
-| `PendingChain.executing` / `executionThread` | CommandExecutionService | 执行状态标记 |
+| `PendingChain.executing` / `executionThread` | CommandExecutionService.PendingChain | 执行状态标记（由 `CommandApprovalManager.interruptChain` 读取） |
+| `AiLifecycleGate.generation` | AiLifecycleGate | `AtomicLong`（非 volatile）：`advance()` 递增，`isCurrent()` 读取 |
 | `ApprovalItem.resolved` | AdminApprovalQueue | synchronized(item) 保护 |
 
 ### D.3 synchronized 块保护
@@ -1896,6 +2091,8 @@ needsApproval(command):
 | `playerHistory (LinkedList)` | ChatHandler.handleAIQuery 中的 trimHistory |
 | `AdminApprovalQueue.ApprovalItem` | tryResolve — 每条目只 resolve 一次 |
 | `PenaltyHistory.recentPenalties` | addEvent(), purgeOld(), save() |
+
+> `CommandApprovalManager` 的 pending 映射不额外加锁：`ConcurrentHashMap.remove` 的原子性是「同一 ID 只能被清理一次」的裁决者，`completeQuietly` 再做幂等完成。
 
 ---
 
@@ -1938,7 +2135,11 @@ mcai.{模块}.{功能}[.{子功能}]
 | `mcai.cmd.review.` | ReviewCommandRegistry | `mcai.review.started`, `mcai.review.approve.done` |
 | `mcai.cmd.persona.` | PersonaManager / aipersona | `mcai.cmd.persona.list_header`, `mcai.cmd.persona.set_done` |
 | `mcai.review.` | ChatReviewSystem / ReviewEngine | `mcai.review.status.empty`, `mcai.review.kick_broadcast` |
+| `mcai.cmd.chain.` | CommandExecutionService / CommandChainExecutor | `mcai.cmd.chain.timeout`（`%s` 分钟）, `mcai.cmd.chain.request` |
+| `mcai.config.` | MCAIConfigScreen | `mcai.config.max_concurrent`, `mcai.config.tip.max_concurrent` |
 | `mcai.persona.` | 内置人格 | `mcai.persona.default.name`（DEFAULT_PERSONA 的 i18n key） |
+
+> 审批相关文案统一使用 `%s` 占位：`mcai.cmd.exec.timeout`（分钟 + 命令）、`mcai.cmd.chain.timeout`（分钟）、`mcai.cmd.hover.timeout`（分钟）。
 
 ---
 
@@ -1959,6 +2160,6 @@ mcai.{模块}.{功能}[.{子功能}]
 
 ---
 
-> **文档版本**: 2026-09-19 —— 同步代码到 `mc-26.2` 分支 HEAD (1.7.1)
+> **文档版本**: 2026-10-07 —— 同步代码到 `mc-26.2` 分支 HEAD (1.7.2-alpha.1，本地开发构建，未发布)
 > **维护者**: MCAI 项目团队
-> **对应 Mod 版本**: 1.7.1 / Minecraft 26.1.2
+> **对应 Mod 版本**: 1.7.2-alpha.1 / Minecraft 26.1.2

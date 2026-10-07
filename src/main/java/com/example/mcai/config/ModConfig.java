@@ -19,6 +19,27 @@ import com.google.gson.FieldAttributes;
 
 public class ModConfig {
     private static final Logger LOGGER = LoggerFactory.getLogger("MCAI-Config");
+
+    /**
+     * 严格模式默认白名单：仅无副作用的只读命令。
+     * 已移除 say / title / tell / msg / w / scoreboard / fetchprofile —— 这些命令会发送消息、
+     * 展示标题或修改计分板，属于有副作用的操作，必须走管理员审批。
+     * {@code data get} 是显式的二级命令规则：只放行 {@code data get ...}，其他 data 子命令一律审批。
+     */
+    public static final List<String> DEFAULT_SAFE_COMMANDS = List.of(
+            "help", "list", "seed", "locate", "version", "data get");
+
+    /** 默认必须审批的命令根 */
+    public static final List<String> DEFAULT_REQUIRE_APPROVAL_COMMANDS = List.of(
+            "op", "deop", "ban", "ban-ip", "pardon", "pardon-ip",
+            "kick", "kill", "damage", "execute", "stop", "whitelist", "save-all", "reload");
+
+    /** 白名单规则允许的最大层级（根 + 一层子命令） */
+    private static final int MAX_SAFE_RULE_DEPTH = 2;
+    /** 白名单规则 token 允许的字符：小写字母、数字、下划线、连字符 */
+    private static final java.util.regex.Pattern SAFE_RULE_TOKEN =
+            java.util.regex.Pattern.compile("[a-z0-9_\\-]+");
+
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Gson GSON_SAVE = new GsonBuilder().setPrettyPrinting()
             .addSerializationExclusionStrategy(new ExclusionStrategy() {
@@ -32,7 +53,11 @@ public class ModConfig {
                 }
                 public boolean shouldSkipClass(Class<?> c) { return false; }
             }).create();
-    private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("mcai/config.json");
+
+    /** 运行时配置路径（延迟解析，避免在非 Fabric 环境加载本类时触发 FabricLoader）。 */
+    private static Path configPath() {
+        return FabricLoader.getInstance().getConfigDir().resolve("mcai/config.json");
+    }
 
     /** 提示词语言：zh_cn=中文 / en_us=英文 */
     private String promptLanguage = "zh_cn";
@@ -258,10 +283,7 @@ public class ModConfig {
     private int contextMaxChars = 20000;
     private int maxToolCalls = 15;
     private boolean strictMode = true;
-    private List<String> requireApprovalCommands = new ArrayList<>(List.of(
-            "op", "deop", "ban", "ban-ip", "pardon", "pardon-ip",
-            "kick", "kill", "damage", "execute", "stop", "whitelist", "save-all", "reload"
-    ));
+    private List<String> requireApprovalCommands = new ArrayList<>(DEFAULT_REQUIRE_APPROVAL_COMMANDS);
     // ── 行为审查系统 ──
     private int reviewIntervalMinutes = 30;
     private int yellowCardThreshold = -30;
@@ -279,12 +301,7 @@ public class ModConfig {
     private String wikiLanguage = "zh_cn";
 
     /** 严格模式下免审批的绝对安全命令（只读，无副作用） */
-    private List<String> safeCommands = new ArrayList<>(List.of(
-            "locate", "seed", "list", "help",
-            "say", "title", "tell", "msg", "w",
-            "fetchprofile", "scoreboard", "version",
-            "data get"
-    ));
+    private List<String> safeCommands = new ArrayList<>(DEFAULT_SAFE_COMMANDS);
 
     private int maxReviewCycles = 4;
 
@@ -315,9 +332,17 @@ public class ModConfig {
     private String personaLanguage = "";
 
     public static ModConfig load() {
+        return load(configPath());
+    }
+
+    /**
+     * 从指定路径加载并校验配置。便于在不依赖 FabricLoader 的单元测试中验证
+     * 「加载 → validate」后的字段语义（例如 aiMaxConcurrent=0 必须保持 0）。
+     */
+    public static ModConfig load(Path path) {
         ModConfig config;
-        if (Files.exists(CONFIG_PATH)) {
-            try (Reader reader = Files.newBufferedReader(CONFIG_PATH)) {
+        if (path != null && Files.exists(path)) {
+            try (Reader reader = Files.newBufferedReader(path)) {
                 config = GSON.fromJson(reader, ModConfig.class);
                 if (config == null) config = new ModConfig();
             } catch (Exception e) {
@@ -332,9 +357,10 @@ public class ModConfig {
     }
 
     public void save() {
+        Path path = configPath();
         try {
-            Files.createDirectories(CONFIG_PATH.getParent());
-            try (Writer writer = Files.newBufferedWriter(CONFIG_PATH)) {
+            Files.createDirectories(path.getParent());
+            try (Writer writer = Files.newBufferedWriter(path)) {
                 GSON_SAVE.toJson(this, writer);
             }
         } catch (IOException e) {
@@ -378,7 +404,9 @@ public class ModConfig {
         if (approvalTimeoutMinutes < 1) approvalTimeoutMinutes = 1;
         if (approvalTimeoutMinutes > 60) approvalTimeoutMinutes = 60;
         if (aiCooldownSeconds < 0) aiCooldownSeconds = 0;
-        if (aiMaxConcurrent < 1) aiMaxConcurrent = 1;
+        // 0 = 不限制非管理员并发（ChatHandler 仅在 > 0 时启用并发上限）
+        if (aiMaxConcurrent < 0) aiMaxConcurrent = 0;
+        if (aiMaxConcurrent > 1000) aiMaxConcurrent = 1000;
         if (apiConnectTimeoutSeconds < 1) apiConnectTimeoutSeconds = 1;
         if (apiConnectTimeoutSeconds > 120) apiConnectTimeoutSeconds = 120;
         if (apiRequestTimeoutSeconds < 10) apiRequestTimeoutSeconds = 10;
@@ -399,21 +427,14 @@ public class ModConfig {
         // #9: personaLanguage（null → 空字符串 = 使用文件默认语言）
         if (personaLanguage == null) personaLanguage = "";
 
-        // #4: list defaults
+        // #4: list defaults + 白名单格式校验
         if (requireApprovalCommands == null || requireApprovalCommands.isEmpty()) {
-            requireApprovalCommands = new ArrayList<>(List.of(
-                    "op", "deop", "ban", "ban-ip", "pardon", "pardon-ip",
-                    "kick", "kill", "damage", "execute", "stop", "whitelist", "save-all", "reload"
-            ));
+            requireApprovalCommands = new ArrayList<>(DEFAULT_REQUIRE_APPROVAL_COMMANDS);
         }
         if (safeCommands == null || safeCommands.isEmpty()) {
-            safeCommands = new ArrayList<>(List.of(
-                    "locate", "seed", "list", "help",
-                    "say", "title", "tell", "msg", "w",
-                    "fetchprofile", "scoreboard", "version",
-                    "data get"
-            ));
+            safeCommands = new ArrayList<>(DEFAULT_SAFE_COMMANDS);
         }
+        sanitizeSafeCommands();
 
         // #5: language
         if (!"zh_cn".equals(promptLanguage) && !"en_us".equals(promptLanguage)) {
@@ -452,6 +473,39 @@ public class ModConfig {
                 LOGGER.warn("[安全] 审查系统 API 端点指向本地/内网地址，存在 SSRF 风险。仅在可信环境中使用。");
             }
         }
+    }
+
+    /**
+     * 对 {@code safeCommands} 做格式校验，避免管理员配置意外放宽命令执行权限。
+     *
+     * <p>只保留「1-2 个 token、每个 token 仅含 a-z 0-9 _ -」的规则；含中文、引号、
+     * 通配符、三个以上 token 的规则一律丢弃并告警。若校验后一条规则都不剩，
+     * 则回退到内置默认白名单（与「空列表 = 使用默认」的既有语义保持一致）。
+     */
+    private void sanitizeSafeCommands() {
+        List<String> kept = new ArrayList<>(safeCommands.size());
+        for (String raw : safeCommands) {
+            if (raw == null) continue;
+            String rule = raw.trim().toLowerCase(java.util.Locale.ROOT);
+            if (rule.isEmpty()) continue;
+            String[] parts = rule.split("\\s+");
+            boolean ok = parts.length >= 1 && parts.length <= MAX_SAFE_RULE_DEPTH;
+            if (ok) {
+                for (String p : parts) {
+                    if (!SAFE_RULE_TOKEN.matcher(p).matches()) { ok = false; break; }
+                }
+            }
+            if (!ok) {
+                LOGGER.warn("[配置] 丢弃非法的 safeCommands 规则: '{}'（仅允许 1-2 个 token，字符限 a-z 0-9 _ -）", raw);
+                continue;
+            }
+            if (!kept.contains(rule)) kept.add(rule);
+        }
+        if (kept.isEmpty()) {
+            LOGGER.warn("[配置] safeCommands 没有任何合法规则，回退到内置默认白名单");
+            kept = new ArrayList<>(DEFAULT_SAFE_COMMANDS);
+        }
+        safeCommands = kept;
     }
 
     /** 获取 AI 聊天提示词。优先加载外部文件，未配置时根据 promptLanguage 使用内置默认。 */

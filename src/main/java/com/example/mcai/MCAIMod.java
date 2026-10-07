@@ -47,6 +47,8 @@ public class MCAIMod implements ModInitializer {
     private ScheduledExecutorService watcherScheduler;
     private final AIDebugLogger debugLogger = new AIDebugLogger();
     private volatile PersonaManager personaManager;
+    /** AI 请求生命周期闸门：世界切换/重启后使在途请求失效 */
+    private final AiLifecycleGate lifecycleGate = new AiLifecycleGate();
 
     @Override
     public void onInitialize() {
@@ -93,8 +95,12 @@ public class MCAIMod implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(s -> {
             this.server = s;
+            // 进入新世界：推进生命周期代号，使上一世界的在途 AI 请求全部失效
+            lifecycleGate.advance();
             // 清空聊天记录（旧世界消息不应泄漏到新世界）
             chatLog.clear();
+            // 让仍持有旧玩家对象的对话历史一并失效由 DISCONNECT 处理；此处只需清空旧回复通道
+            if (chatHandler != null) chatHandler.cancelInFlightRequests();
             // 重新初始化搜索路由和工具分发器（退出世界时线程池已被关闭）
             if (searchRouter != null) searchRouter.shutdown();
             searchRouter = new SearchRouter(config, new WikiSearchProvider(config.getWikiLanguage(), config.getWikiConnectTimeoutSeconds(), config.getWikiRequestTimeoutSeconds()));
@@ -114,6 +120,9 @@ public class MCAIMod implements ModInitializer {
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(s -> {
+            // 先推进生命周期并取消在途请求，确保旧世界的 AI 回复不会再写入任何状态
+            lifecycleGate.advance();
+            if (chatHandler != null) chatHandler.cancelInFlightRequests();
             if (chatReviewSystem != null) chatReviewSystem.stop();
             if (behaviorTracker != null) behaviorTracker.saveImmediate();
             debugLogger.stop();
@@ -226,6 +235,8 @@ public class MCAIMod implements ModInitializer {
     public PlayerBehaviorTracker getBehaviorTracker() { return behaviorTracker; }
     public AIDebugLogger getDebugLogger() { return debugLogger; }
     public PersonaManager getPersonaManager() { return personaManager; }
+    /** AI 请求生命周期闸门（世界切换隔离）。 */
+    public AiLifecycleGate getLifecycleGate() { return lifecycleGate; }
 
     public void reloadConfig() {
         config = ModConfig.load();

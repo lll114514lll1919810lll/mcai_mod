@@ -163,14 +163,14 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 | `thinkingLevel` | 1 | 思考模式 0-3 |
 | `strictMode` | `true` | 严格模式 |
 | `aiCooldownSeconds` | `60` | 非管理员 AI 调用冷却（秒） |
-| `aiMaxConcurrent` | `3` | 最大并发非管理员 AI 调用 |
+| `aiMaxConcurrent` | `3` | 最大并发非管理员 AI 调用（`0` = 不限制） |
 | `compatibilityMode` | `false` | 兼容模式，开启后只发送基础字段，适配 LM Studio 等本地 API |
 | `enableStream` | `false` | 流式输出（SSE），部分 API 仅支持流式模式 |
 | `reviewIntervalMinutes` | `30` | 审查间隔（分钟） |
 | `yellowCardThreshold` | `-30` | 黄牌阈值 |
 | `redCardThreshold` | `-60` | 红牌阈值 |
 | `scoreRecoveryPerInterval` | `5` | 每周期恢复分数 |
-| `approvalTimeoutMinutes` | 10 | 审批超时（分） |
+| `approvalTimeoutMinutes` | 10 | 审批超时（分），单条指令与命令链共用 |
 | `wikiLanguage` | `"zh_cn"` | AI 在线搜索语言：`zh_cn` 中文，`en_us` 英文（在线搜索默认开启） |
 | `apiConnectTimeoutSeconds` | 10 | API 连接超时（秒） |
 | `apiRequestTimeoutSeconds` | 60 | API 单次请求超时（秒） |

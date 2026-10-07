@@ -140,14 +140,14 @@ File: `config/mcai/config.json`. Auto-reloads on change (or use `/aireload`).
 | `thinkingLevel` | 1 | Thinking level 0-3 |
 | `strictMode` | `true` | Strict mode |
 | `aiCooldownSeconds` | `60` | Non-admin AI cooldown (seconds) |
-| `aiMaxConcurrent` | `3` | Max concurrent non-admin AI calls |
+| `aiMaxConcurrent` | `3` | Max concurrent non-admin AI calls (`0` = unlimited) |
 | `compatibilityMode` | `false` | Compatibility mode: send only basic fields for local APIs like LM Studio |
 | `enableStream` | `false` | Streaming output (SSE), some APIs only support streaming mode |
 | `reviewIntervalMinutes` | `30` | Review interval (min) |
 | `yellowCardThreshold` | `-30` | Yellow card threshold |
 | `redCardThreshold` | `-60` | Red card threshold |
 | `scoreRecoveryPerInterval` | `5` | Score recovery per cycle |
-| `approvalTimeoutMinutes` | `10` | Approval timeout (min) |
+| `approvalTimeoutMinutes` | `10` | Approval timeout (min), shared by single commands and chains |
 | `wikiLanguage` | `"zh_cn"` | AI online search language: `zh_cn` Chinese, `en_us` English (online search enabled by default) |
 | `apiConnectTimeoutSeconds` | 10 | API connect timeout (seconds) |
 | `apiRequestTimeoutSeconds` | 60 | API per-request timeout (seconds) |

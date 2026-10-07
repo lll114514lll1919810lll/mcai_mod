@@ -18,7 +18,7 @@ All new features go to `main`; critical bugfixes may be cherry-picked to `mc-26.
 
 Requires **JDK 25** (see `gradle.properties` — `java.toolchain.languageVersion = 25`).
 
-There are **150 unit tests** across 11 test classes (`src/test/`) using JUnit 5 + Mockito, wired into `./gradlew test` and GitHub Actions CI. See the Development Roadmap for the remaining integration-test gap.
+There are **208 unit tests** across 16 test classes (`src/test/`) using JUnit 5 + Mockito, wired into `./gradlew test` and GitHub Actions CI. See the Development Roadmap for the remaining integration-test gap.
 
 ## Architecture
 
@@ -30,10 +30,15 @@ src/main/java/com/example/mcai/
 │   └── ApiResult.java        — API response record
 ├── handler/
 │   ├── ChatHandler.java      — Main chat processing (orchestrator)
+│   ├── AiLifecycleGate.java  — AI request lifecycle gate (old-world callback isolation)
 │   ├── ChatLog.java          — Server-wide chat log storage
 │   ├── ThinkingAnimation.java — "Thinking..." indicator
 │   ├── PlayerContextBuilder.java — Builds player context (weather, time, etc.)
-│   ├── CommandExecutionService.java — Executes Minecraft commands via API
+│   ├── CommandExecutionService.java — Command execution facade (public API)
+│   ├── CommandSafetyChecker.java — Normalization, forbidden list, strict whitelist (pure logic)
+│   ├── CommandApprovalManager.java — Global IDs, pending maps, unified cleanup
+│   ├── CommandChainExecutor.java — Single command / chain scheduling and result aggregation
+│   ├── ApprovalNotifier.java — Admin broadcast + clickable approve/reject/cancel
 │   ├── ToolDispatcher.java   — Routes AI tool calls to handlers
 │   └── CommandRegistry.java  — Registers all /ai* commands
 ├── behavior/
@@ -54,7 +59,7 @@ src/main/java/com/example/mcai/
 └── kb/
     ├── SearchProvider.java   — Search provider interface
     ├── SearchResult.java     — Unified search result format
-    ├── SearchRouter.java     — Async search router with timeout
+    ├── SearchRouter.java     — Async search router (cancels timed-out tasks, bounded pool)
     └── WikiSearchProvider.java — Online Wiki search via MediaWiki API
 ```
 
@@ -228,10 +233,10 @@ Cross-version porting reference:
 ```java
 CompletableFuture<String> future = new CompletableFuture<>();
 pendingFutures.put(key, future);
-String result = future.get(3, TimeUnit.MINUTES);
+String result = future.get(config.getApprovalTimeoutMinutes(), TimeUnit.MINUTES);
 ```
 
-Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rejectCommand` (complete), `onPlayerDisconnect` (removeIf).
+Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rejectCommand` (complete), `onPlayerDisconnect` (removeIf). Single commands **and** command chains both read `getApprovalTimeoutMinutes()` (no hardcoded 3 minutes), and the timeout path goes through the single unified cleanup `CommandApprovalManager.resolve(id, result)`, which removes the ID, the player index and completes the future (interrupting an in-progress chain) so no state is ever left behind.
 
 ### Behavior Review
 
@@ -259,7 +264,7 @@ Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rej
 | Module boundaries | Good | 5-layer separation (chat/command/review/kb/config) |
 | Security awareness | Strong | Approval flow, injection sanitization, tool call constraints |
 | Operability | Good | Hot reload, debug logging, admin commands |
-| Test coverage | Good | 150 unit tests, JUnit 5, GitHub Actions CI |
+| Test coverage | Good | 208 unit tests, JUnit 5, GitHub Actions CI |
 | Code complexity | Improved | `OpenAIClient` split into 3 classes (95+165+210 lines) |
 | Concurrency robustness | Improved | Configurable timeouts, friendly queue-full handling |
 
@@ -274,13 +279,14 @@ Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rej
 
 #### P1 — Refactor high-complexity modules
 - [x] Split `OpenAIClient` (519 lines) into: `ApiClient` (HTTP transport, 95 lines), `ToolDefinitions` (tool definitions, 165 lines), `OpenAIClient` (facade, 210 lines)
-- [ ] Split `CommandExecutionService` (750 lines) into: `CommandApprovalManager`, `CommandChainExecutor`, `CommandSafetyChecker`, `ApprovalNotifier`, and a facade
+- [x] Split `CommandExecutionService` (840 lines) into: `CommandSafetyChecker` (safety rules, pure logic), `CommandApprovalManager` (IDs, pending state, unified cleanup), `CommandChainExecutor` (scheduling/result aggregation), `ApprovalNotifier` (admin broadcast + buttons), and a facade preserving the public API
 - Principle: each class < 200 lines, single responsibility, independently testable
 
 #### P2 — Concurrency & timeout hardening (partial)
 - [x] Make all timeouts configurable in `ModConfig` (connect/request/loop/wiki) instead of hardcoded
 - [x] Return friendly error on queue-full instead of silent drop
-- [ ] Configurable non-admin concurrency cap; queue instead of reject when over limit
+- [x] Configurable non-admin concurrency cap (`aiMaxConcurrent`, `0` = unlimited)
+- [ ] Queue instead of reject when over limit
 - [ ] API retry 1-2x with exponential backoff on 5xx/network errors
 - [ ] Circuit breaker: short-circuit 30s after N consecutive failures
 - [ ] Load test with 10/20/50 concurrent players (P95/P99 latency); expose thread pool metrics in `/aistats`
@@ -313,7 +319,7 @@ Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rej
 
 | ID | Debt | Impact | Interest | Target version | Status |
 |---|---|---|---|---|---|
-| TD-001 | `CommandExecutionService` 750 lines | Maintenance | High | v1.8.0 | Open |
+| TD-001 | `CommandExecutionService` 750 lines | Maintenance | High | v1.7.2 | **Done** (split into 5 single-responsibility classes) |
 | TD-002 | `OpenAIClient` 519 lines | Maintenance | High | v1.7.0 | **Done** |
 | TD-003 | No tests | Regression risk | Critical | v1.7.0 | **Done** |
 | TD-004 | Hardcoded timeouts | Ops | Medium | v1.7.0 | **Done** |
@@ -332,6 +338,10 @@ Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rej
 ## Hard Constraints
 - All Minecraft commands must be executed through the `execute_minecraft_command` tool, not directly from AI text responses
 - Pending approval commands must use globally unique incrementing IDs instead of list indices
+- Strict-mode whitelist matching must be exact (command root, or root + one sub-command level) — never string-prefix based. `safeCommands` rules are validated to 1–2 tokens matching `[a-z0-9_-]`, and invalid rules must be dropped with a warning. `say`/`title`/`tell`/`msg`/`w`/`scoreboard`/`fetchprofile` are deliberately NOT whitelisted (they send messages, show titles or change the scoreboard)
+- `CommandSafetyChecker.FORBIDDEN_ROOTS` (Mod-internal commands the AI may never invoke) must cover every command root registered by `CommandRegistry` / `ReviewCommandRegistry`. v1.7.2 filled the gaps (`aikb`, `aikill`, `aicontrol`, `aidebug`, `aipersona`, `airesetprompts`, `aireview`, `aiscore`) — a missing entry would let the AI trigger dangerous ops commands such as `/aikill` or `/airesetprompts`
+- Single commands and command chains must both read `approvalTimeoutMinutes`; both cleanup paths must go through `CommandApprovalManager.resolve(id, result)`
+- Every AI reply must be validated against `AiLifecycleGate` before writing to conversation history, the chat log or player messages, so a world switch or server restart can never leak an old reply into the new world
 - Configuration watcher must first shutdown the scheduler before closing the WatchService to prevent loop errors
 - Command chains (via `execute_command_chain` tool) can contain up to 10 commands with 0-10 second execution intervals
 - Players can only cancel their own pending approval commands/chains using `/aicancel`
@@ -377,3 +387,9 @@ Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rej
 - Exiting single-player world without `/aidebug stop` caused silent failure on subsequent `/aidebug start` due to unreset `enabled` flag and unclosed file handles
 - `onInitialize()` only runs once; `SearchRouter` (with thread pool) must be reinitialized in `SERVER_STARTED` event to avoid dead thread pool errors when re-entering single-player worlds
 - `ChatHandler` holding a final `ToolDispatcher` reference caused search failures in AI conversations after server restart; `toolDispatcher` must be made volatile with a `setToolDispatcher()` method to update references
+- Prefix matching (`command.startsWith(safe)`) in the strict-mode whitelist let `data get` also whitelist `data getevil`; safety rules must tokenize the command and match the root/sub-command exactly
+- `ModConfig` forcing `aiMaxConcurrent < 1 → 1` silently turned "0 = unlimited" into "1"; validation must preserve 0 and treat negatives as 0
+- The approval timeout was hardcoded to 3 minutes while `approvalTimeoutMinutes` existed in the config; timeouts must be read from config so the UI hint and the real wait agree
+- Timed-out wiki tasks were never cancelled, so stuck tasks accumulated and could exhaust the search pool; `future.cancel(true)` plus a bounded pool that fails fast keeps searches available
+- AI requests running across a world switch wrote their replies into the next world's history and chat log; a monotonically increasing lifecycle generation checked at both the worker and the server-thread callback is required
+- Mocking Minecraft classes in tests is impractical; extracting pure logic (`CommandSafetyChecker`, `CommandApprovalManager`, `AiLifecycleGate`) and a lazy `FabricLoader`-free `ModConfig.load(Path)` makes the security-critical paths directly unit-testable

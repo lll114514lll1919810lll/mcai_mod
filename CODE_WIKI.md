@@ -1662,6 +1662,10 @@ MCAIMod (单例服务定位器)
 
 ## 6. 事件生命周期
 
+配置监视器使用两个守护线程：一个阻塞等待 `WatchService` 事件，另一个执行延迟重载与 5 秒兜底轮询。单人游戏重新进入世界时，若监视器已随上一个世界停止，则在 `SERVER_STARTED` 重新创建。
+
+
+
 ### 6.1 完整生命周期时序图
 
 ```
@@ -1784,7 +1788,7 @@ MCAIMod (单例服务定位器)
 
 ```bash
 # 1. 将 JAR 放入 mods/ 目录
-cp build/libs/mcai-26.3-1.7.2-alpha.1.jar minecraft_server/mods/
+cp build/libs/mcai-26.3-1.7.2-alpha.2.jar minecraft_server/mods/
 
 # 2. 首次启动后配置文件自动生成
 #    config/mcai/config.json       —— 主配置
@@ -2167,6 +2171,6 @@ mcai.{模块}.{功能}[.{子功能}]
 
 ---
 
-> **文档版本**: 2026-10-07 —— 同步代码到 `main` 分支 HEAD (1.7.2-alpha.1，本地开发构建，未发布)
+> **文档版本**: 2026-11-16 —— 同步代码到 `main` 分支 (1.7.2-alpha.2，本地开发构建，未发布)
 > **维护者**: MCAI 项目团队
-> **对应 Mod 版本**: 1.7.2-alpha.1 / Minecraft 26.3
+> **对应 Mod 版本**: 1.7.2-alpha.2 / Minecraft 26.3

@@ -7,7 +7,8 @@
 ## Installation
 
 ### Requirements
-- Minecraft **Fabric server 26.2**
+- Minecraft **Fabric server 26.1.2**
+- [Fabric API](https://modrinth.com/mod/fabric-api) matching the Minecraft version
 - JDK 25
 - A **DeepSeek API Key** ([platform.deepseek.com](https://platform.deepseek.com))
 
@@ -17,12 +18,12 @@
 |---------|-------------|-----------------|
 | **Stable** (Recommended) | Thoroughly tested, suitable for production | [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) |
 | **Beta** | Newer features, may have bugs | Pre-release on GitHub Releases |
-| **Nightly** | Latest features, not fully tested | `nightly-builds/` directory in repository |
+| **Nightly** | Latest features, not fully tested | [Build locally](README_EN.md#build) from the `mc-26.2` branch |
 
-> Nightly path example: `nightly-builds/26.1.2/1.7.0-beta.4-alpha.1/mcai-26.1.2-1.7.0-beta.4-alpha.1.jar`
+> Local development builds are written to `build/libs/`.
 
 ### Steps
-1. Download `mcai-<version>.jar` and place in `mods/`
+1. Download `mcai-<MC_VERSION>-<MOD_VERSION>.jar` and place in `mods/`
 2. Start server once to auto-generate config
 3. Edit `config/mcai/config.json`, fill in your API Key
 4. Config auto-reloads (or run `/aireload` manually)
@@ -30,7 +31,7 @@
 
 The mod works in **single-player** too - no dedicated server needed:
 
-1. Install **Fabric client** (same version 26.2 as the server)
+1. Install **Fabric client** (same version 26.1.2 as the server)
 2. Place the JAR in `.minecraft/mods/` folder
 3. Launch the game and enter a single-player world
 4. Config auto-generated at `config/mcai/config.json` (game root directory)
@@ -136,7 +137,7 @@ Built-in personas: `default`, villager, piglin, ender dragon, creeper. Admins ca
 ## Approval System
 
 - Dangerous commands (op, ban, kick etc.) require admin approval
-- AI blocks waiting for approval; 3-min timeout auto-cancels
+- AI blocks waiting for approval; the timeout defaults to 10 minutes and is configurable with `approvalTimeoutMinutes`
 - Strict mode: only whitelisted safe commands skip approval
 - AI text output starting with `/` is automatically blocked and will not execute. All commands must go through the AI Tool system, ensuring the unified approval flow
 

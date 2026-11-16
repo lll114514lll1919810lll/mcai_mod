@@ -95,6 +95,8 @@ public class MCAIMod implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(s -> {
             this.server = s;
+            // onInitialize only runs once; single-player worlds can start again after SERVER_STOPPING.
+            if (watcherScheduler == null || watcherScheduler.isShutdown()) startConfigWatcher();
             // 进入新世界：推进生命周期代号，使上一世界的在途 AI 请求全部失效
             lifecycleGate.advance();
             // 清空聊天记录（旧世界消息不应泄漏到新世界）
@@ -153,7 +155,8 @@ public class MCAIMod implements ModInitializer {
 
             AtomicLong lastReload = new AtomicLong(0);
             AtomicLong lastModified = new AtomicLong(0);
-            watcherScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            // One worker waits in WatchService.take(); another runs debounce and fallback polling.
+            watcherScheduler = Executors.newScheduledThreadPool(2, r -> {
                 Thread t = new Thread(r, "MCAI-ConfigWatcher");
                 t.setDaemon(true);
                 return t;

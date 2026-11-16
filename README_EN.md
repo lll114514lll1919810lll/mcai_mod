@@ -1,7 +1,7 @@
 # MCAI - Minecraft AI Assistant
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Fabric](https://img.shields.io/badge/Fabric-26.2-blue.svg)](https://fabricmc.net/)
+[![Fabric](https://img.shields.io/badge/Fabric-26.1.2-blue.svg)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://www.oracle.com/java/technologies/downloads/)
 
 > [中文版本](README.md)
@@ -41,7 +41,7 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 
 ### Admin Approval
 - Dangerous commands (op, ban, kick) require manual admin approval
-- 3-minute timeout auto-cancels pending approvals
+- Pending approvals time out after 10 minutes by default; configure `approvalTimeoutMinutes` to change this
 - Strict mode: only whitelisted safe commands skip approval
 - AI text starting with `/` is blocked; all commands must go through the Tool system and the unified approval flow
 - **Command Chain**: AI can batch multiple commands into a single approval unit (`execute_command_chain`), admin approves once to execute all, with configurable intervals between commands
@@ -56,7 +56,8 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 ## Installation
 
 ### Requirements
-- Minecraft **Fabric server 26.2**
+- Minecraft **Fabric server 26.1.2**
+- [Fabric API](https://modrinth.com/mod/fabric-api) matching the Minecraft version
 - [Java](https://www.oracle.com/java/technologies/downloads/) 25
 - A [DeepSeek API Key](https://platform.deepseek.com) (or any OpenAI-compatible API)
 
@@ -70,7 +71,7 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 
 The mod works in **single-player** too (no dedicated server required):
 
-1. Install **Fabric client** (same version 26.2 as the server)
+1. Install **Fabric client** (same version 26.1.2 as the server)
 2. Place the JAR in `.minecraft/mods/` folder
 3. Launch the game and enter a single-player world
 4. Config and commands are identical to the server setup
@@ -185,8 +186,9 @@ AI knowledge search is done via online Wiki — no manual data import needed.
 ```bash
 git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
 cd mcai_mod
+git checkout mc-26.2
 .\gradlew.bat build
-# Output: build/libs/mcai-<version>.jar
+# Output: build/libs/mcai-<MC_VERSION>-<MOD_VERSION>.jar
 ```
 
 Requires JDK 25.
@@ -209,15 +211,7 @@ Download Pre-release versions from GitHub Releases (newer features, may have bug
 
 ### Nightly (Development)
 
-Download the latest development builds from the `nightly-builds/` directory in the repository (not fully tested, for early adopters):
-
-```
-nightly-builds/<MC_VERSION>/<MOD_VERSION>/mcai-<MC_VERSION>-<MOD_VERSION>.jar
-```
-
-Example: `nightly-builds/26.1.2/1.7.0-beta.4-alpha.1/mcai-26.1.2-1.7.0-beta.4-alpha.1.jar`
-
-> ⚠️ Nightly builds may contain unfinished features and bugs. Only recommended for developers or users willing to report issues.
+Build the `mc-26.2` branch locally using the instructions above. Output is in `build/libs/`; optional local archives can be stored under `nightly-builds/<MC_VERSION>/<MOD_VERSION>/`. Development builds are not tracked in Git.
 
 ---
 

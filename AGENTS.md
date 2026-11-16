@@ -180,7 +180,7 @@ release:  Release commit
 
 ### Build Artifacts Directory
 
-Two directories store build outputs:
+Two ignored local directories may store build outputs; published artifacts are distributed through GitHub Releases:
 
 | Directory | Purpose | Structure | Example |
 |---|---|---|---|

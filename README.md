@@ -5,7 +5,7 @@
 # MCAI - Minecraft AI 助手
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Fabric](https://img.shields.io/badge/Fabric-26.2-blue.svg)](https://fabricmc.net/)
+[![Fabric](https://img.shields.io/badge/Fabric-26.1.2-blue.svg)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://www.oracle.com/java/technologies/downloads/)
 
 </div>
@@ -45,7 +45,7 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 - 三级处罚：扣分 -> 黄牌警告 -> 红牌踢出
 
 ### 安全审批
-- 危险命令需要管理员手动批准，3 分钟超时自动取消
+- 危险命令需要管理员手动批准，默认 10 分钟超时自动取消，可通过 `approvalTimeoutMinutes` 配置
 - 严格模式下仅白名单安全命令免审批
 - AI 直接输出以 `/` 开头的文本命令会被拦截，所有命令必须通过 Tool 执行，走统一审批流程
 - **命令链**：AI 可将多条命令打包为一个审批单元（`execute_command_chain`），管理员一次批准即可全部执行，支持设置命令间执行间隔
@@ -60,7 +60,8 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 ## 安装
 
 ### 你需要准备
-- Minecraft **Fabric 服务端 26.2**
+- Minecraft **Fabric 服务端 26.1.2**
+- [Fabric API](https://modrinth.com/mod/fabric-api)（匹配 Minecraft 版本）
 - [Java](https://www.oracle.com/java/technologies/downloads/) 25
 - 一个 [DeepSeek API Key](https://platform.deepseek.com)
 
@@ -93,7 +94,7 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 
 模组同样支持**单人游戏**（无需专用服务端）：
 
-1. 安装 **Fabric 客户端**（与服务端同一版本 26.2）
+1. 安装 **Fabric 客户端**（与服务端同一版本 26.1.2）
 2. 将 JAR 放入 `.minecraft/mods/` 文件夹
 3. 启动游戏，进入单人世界
 4. 配置文件和命令与服务端完全一致
@@ -208,8 +209,9 @@ AI 知识搜索通过在线 Wiki 实现，无需手动导入数据。
 ```bash
 git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
 cd mcai_mod
+git checkout mc-26.2
 .\gradlew.bat build
-# 产物: build/libs/mcai-<version>.jar
+# 产物: build/libs/mcai-<MC_VERSION>-<MOD_VERSION>.jar
 ```
 
 需要 JDK 25。
@@ -232,15 +234,7 @@ cd mcai_mod
 
 ### 开发版（Nightly）
 
-从仓库的 `nightly-builds/` 目录下载最新开发构建（未经充分测试，仅供尝鲜）：
-
-```
-nightly-builds/<MC_VERSION>/<MOD_VERSION>/mcai-<MC_VERSION>-<MOD_VERSION>.jar
-```
-
-示例：`nightly-builds/26.1.2/1.7.0-beta.4-alpha.1/mcai-26.1.2-1.7.0-beta.4-alpha.1.jar`
-
-> ⚠️ 开发版可能包含未完成的功能和 bug，仅建议开发者或愿意反馈问题的用户使用。
+从 `mc-26.2` 分支自行构建开发版，参见上面的构建说明。输出位于 `build/libs/`；如需归档，可放入本机 `nightly-builds/<MC_VERSION>/<MOD_VERSION>/`。开发构建不纳入 Git 跟踪。
 
 ---
 

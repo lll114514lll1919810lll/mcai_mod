@@ -26,7 +26,7 @@
 |---|---|
 | 项目名称 | MCAI（AI Assistant for Minecraft） |
 | Mod ID | `mcai` |
-| Minecraft 版本 | 26.1.2（快照 26.3 兼容） |
+| Minecraft 版本 | 26.1.2（当前分支；26.3 开发见 `main`） |
 | Java 版本 | 25 |
 | 构建系统 | Gradle 9.5.1 + Fabric Loom 1.14.1 |
 | Fabric Loader | 0.19.2 |
@@ -103,8 +103,6 @@ mc/
 │   │   ├── personas/                 # 通用人格（tsundere, pirate, chuuni, gentle）
 │   │   └── mc_personas/              # 游戏角色人格（villager, piglin, ender_dragon, creeper）
 │   └── fabric.mod.json
-│   ├── create_mod.json
-│   └── LICENSE*.txt
 ├── src/test/java/com/example/mcai/   # JUnit 5 单元测试（16 个测试类 / 208 个 @Test）
 │   ├── api/  behavior/  config/  handler/  kb/
 │   └── handler/CommandSafetyCheckerTest.java 等 5 个 1.7.2 新增测试类
@@ -1656,6 +1654,10 @@ MCAIMod (单例服务定位器)
 
 ## 6. 事件生命周期
 
+配置监视器使用两个守护线程：一个阻塞等待 `WatchService` 事件，另一个执行延迟重载与 5 秒兜底轮询。单人游戏重新进入世界时，若监视器已随上一个世界停止，则在 `SERVER_STARTED` 重新创建。
+
+
+
 ### 6.1 完整生命周期时序图
 
 ```
@@ -1778,7 +1780,7 @@ MCAIMod (单例服务定位器)
 
 ```bash
 # 1. 将 JAR 放入 mods/ 目录
-cp build/libs/mcai-26.1.2-1.7.2-alpha.1.jar minecraft_server/mods/
+cp build/libs/mcai-26.1.2-1.7.2-alpha.2.jar minecraft_server/mods/
 
 # 2. 首次启动后配置文件自动生成
 #    config/mcai/config.json       —— 主配置
@@ -2160,6 +2162,6 @@ mcai.{模块}.{功能}[.{子功能}]
 
 ---
 
-> **文档版本**: 2026-10-07 —— 同步代码到 `mc-26.2` 分支 HEAD (1.7.2-alpha.1，本地开发构建，未发布)
+> **文档版本**: 2026-11-16 —— 同步代码到 `mc-26.2` 分支 (1.7.2-alpha.2，本地开发构建，未发布)
 > **维护者**: MCAI 项目团队
-> **对应 Mod 版本**: 1.7.2-alpha.1 / Minecraft 26.1.2
+> **对应 Mod 版本**: 1.7.2-alpha.2 / Minecraft 26.1.2

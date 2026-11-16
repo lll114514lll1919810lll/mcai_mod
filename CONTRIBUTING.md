@@ -1,86 +1,26 @@
 # 贡献指南
 
-感谢你对 MCAI 项目的关注！
+感谢你参与 MCAI！当前 `mc-26.2` 分支维护 Minecraft 26.1.2；新功能请基于 `main`，关键修复可按需移植到维护分支。
 
-## 如何贡献
+## 开发与验证
 
-1. Fork 本仓库
-2. 创建你的特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交你的更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建一个 Pull Request
+需要 Git 和 JDK 25。克隆仓库并切换到目标分支：
 
-## 开发环境
-
-### 前提条件
-- JDK 25
-- Git
-- IDE（推荐 IntelliJ IDEA）
-
-### 构建
-```bash
-# 克隆仓库
-git clone https://github.com/YOUR_USERNAME/mc.git
-cd mc
-
-# 构建（需要 JDK 25）
+```powershell
+git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
+cd mcai_mod
+git checkout mc-26.2  # 新功能改用 main
+.\gradlew.bat test
 .\gradlew.bat build
 ```
 
-### 项目结构
-```
-src/main/java/com/example/mcai/
-├── MCAIMod.java              - 模组入口
-├── api/
-│   ├── OpenAIClient.java     - DeepSeek API 调用（工具调用）
-│   └── ApiResult.java        - API 响应记录
-├── config/
-│   └── ModConfig.java        - JSON 配置管理
-├── handler/
-│   ├── ChatHandler.java      - 聊天处理（协调器）
-│   ├── ChatLog.java          - 服务器聊天日志
-│   ├── ThinkingAnimation.java - "思考中..." 动画
-│   ├── PlayerContextBuilder.java - 玩家上下文构建
-│   ├── CommandExecutionService.java - 命令执行（需审批）
-│   ├── ToolDispatcher.java   - AI 工具调用路由
-│   └── CommandRegistry.java  - /ai* 命令注册
-├── behavior/
-│   ├── ChatReviewSystem.java - 自动行为审查（30分钟周期）
-│   ├── ReviewEngine.java     - AI 审查处理
-│   ├── ReviewCommandRegistry.java - /aireview 命令
-│   ├── PlayerBehaviorTracker.java - 玩家行为评分
-│   ├── PenaltyEvent.java     - 处罚记录
-│   ├── PenaltyHistory.java   - 处罚历史
-│   ├── AdminApprovalQueue.java - 踢出审批队列
-│   └── PlayerViolation.java  - 违规记录
-├── kb/
-│   ├── SearchRouter.java     - 搜索路由器（Wiki 优先）
-│   └── WikiSearchProvider.java - Wiki 在线搜索
-└── client/
-    ├── ModMenuIntegration.java - Mod Menu 集成
-    └── config/
-        └── MCAIConfigScreen.java - 配置界面
-```
+Linux/macOS 使用 `./gradlew test` 和 `./gradlew build`。构建文件输出到 `build/libs/`；`nightly-builds/` 和 `releases/` 是可选的本地归档目录，均不纳入 Git。正式包通过 GitHub Releases 分发，运行时配置 `config/mcai/` 也不应提交。
 
-## 代码规范
+## 提交更改
 
-- 遵循 Java 命名规范
-- 使用 4 空格缩进
-- 添加必要的注释
-- 保持代码简洁
+1. Fork 仓库，从目标分支创建工作分支。
+2. 修改代码并执行适用的测试；涉及行为、配置或接口时同步更新 [CODE_WIKI.md](CODE_WIKI.md)。
+3. 用户可见文本使用翻译键，并同步更新中英文语言文件；用户文档分别维护中英文版本。
+4. 使用 `feat:`、`fix:`、`refactor:`、`docs:` 或 `chore:` 等前缀提交，推送分支并创建 Pull Request，说明变更和验证结果。
 
-## 提交规范
-
-- 使用清晰的提交信息
-- 每个提交只做一件事
-- 测试你的更改
-
-## 问题反馈
-
-- 使用 GitHub Issues 报告问题
-- 描述清楚问题和复现步骤
-- 提供相关日志
-
-## 许可证
-
-贡献即表示你同意你的代码在 [MIT License](LICENSE) 下发布。
+项目架构、版本及安全约束见 [AGENTS.md](AGENTS.md) 和 [CODE_WIKI.md](CODE_WIKI.md)。问题反馈请在 GitHub Issues 中提供复现步骤及相关日志。贡献即表示同意按 [MIT License](LICENSE) 发布。

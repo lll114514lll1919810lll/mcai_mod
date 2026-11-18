@@ -3,7 +3,16 @@ plugins {
     id 'maven-publish'
 }
 
-version = project.mod_version
+def modVersion = providers.gradleProperty('mod_version').get()
+def versionNumber = /(?:0|[1-9][0-9]*)/
+def milestoneNumber = /[1-9][0-9]*/
+def releaseVersion = /${versionNumber}\.${versionNumber}\.${versionNumber}/
+def prerelease = /(?:alpha\.${milestoneNumber}|beta\.${milestoneNumber}(?:-alpha\.${milestoneNumber})?)/
+if (!(modVersion ==~ /${releaseVersion}(?:-${prerelease})?/)) {
+    throw new GradleException("Invalid mod_version '${modVersion}'. Expected X.Y.Z, X.Y.Z-alpha.N, X.Y.Z-beta.N, or X.Y.Z-beta.N-alpha.M.")
+}
+
+version = modVersion
 group = project.maven_group
 
 base {

@@ -72,126 +72,31 @@ src/main/java/com/example/mcai/
 
 ## Versioning
 
-This project uses **Semantic Versioning**, effective from v1.7.0. The version is composed of two parts: `mod_version` (semantic) + `minecraft_version` (MC target).
+`mod_version` is the mod's Semantic Version. `minecraft_version` is the compatibility target. Choose the next version relative to the last stable release for the release line: increment MAJOR for breaking changes, MINOR for backward-compatible features, or PATCH for backward-compatible fixes. Reset the lower components when incrementing MAJOR or MINOR. Reassess the target if the scope changes before release.
 
-### mod_version format
+### When to increment
 
-```
-<MAJOR>.<MINOR>.<PATCH>[-<PRERELEASE>]
+| Version | When to change it | Distribution |
+|---|---|---|
+| `X.Y.Z-alpha.N` | Open the cycle at `alpha.1`. Increment N when cutting a distinct internal milestone before the first beta. | Local only |
+| `X.Y.Z-beta.N` | Start at `beta.1` for the first approved public beta. Increment N for each subsequent approved public beta of the same target. | GitHub pre-release |
+| `X.Y.Z-beta.N-alpha.M` | When development resumes after `beta.N`, start at `alpha.1`. Increment M when cutting a distinct internal milestone before the next public release. | Local only |
+| `X.Y.Z` | Drop the pre-release suffix when the target is approved for stable release. | GitHub Release, marked Latest |
 
-Examples:
-1.7.0                 # Release
-1.7.0-beta.3          # Public beta (3rd published beta)
-1.7.0-beta.3-alpha.1  # Local development build on top of beta.3 (not published)
-1.7.0-alpha.2         # Early development before first beta
-```
+Ordinary commits, reviews, merges, test runs, and rebuilds keep the current `mod_version`. Use the Git commit ID to identify the source revision of an internal build. Once a public beta or stable build is published, any revised public build needs a new version. After stable release, start a new cycle with the next appropriate MAJOR, MINOR, or PATCH.
 
-### Version increment rules
+Example for a patch after 1.7.1: `1.7.2-alpha.1` → `1.7.2-beta.1` → `1.7.2-beta.1-alpha.1` → `1.7.2-beta.2` → `1.7.2`. Intermediate development milestones are optional.
 
-| Change type | MAJOR | MINOR | PATCH | Example |
-|---|---|---|---|---|
-| Breaking API/config/save format change | +1 | 0 | 0 | 1.x.x → 2.0.0 |
-| New feature, backward compatible | . | +1 | 0 | 1.6.x → 1.7.0 |
-| Bug fix, backward compatible | . | . | +1 | 1.6.0 → 1.6.1 |
-| Pre-release (testing) | . | . | . + suffix | 1.7.0-beta.1 |
+### Tags and artifacts
 
-### Release channels and workflow
+- Use `v<MOD_VERSION>` for a public release. If the same mod version is published for multiple Minecraft targets, add the Minecraft version as a suffix where needed to distinguish the tags.
+- Internal alpha builds have no public tags or GitHub Releases.
+- Build from the versioned source before publishing. Include known issues in public beta notes and full release notes for stable releases.
+- Name JARs `mcai-<MC_VERSION>-<MOD_VERSION>.jar`. Optional local archives use `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` for internal builds and `releases/<MC_VERSION>/<MOD_VERSION>/` for published builds. Keep both directories out of Git.
 
-| Channel | Trigger | Visibility | GitHub Release |
-|---|---|---|---|
-| `beta.N-alpha.M` | After beta.N published, each code change + local build | Local/internal only, not published | None |
-| `alpha.N` (standalone) | Pre-first-beta development cycle | Local/internal only, not published | None |
-| `beta.N` | User says "publish" | Public testing | Created, marked as pre-release |
-| No suffix | Breaking changes + stable after testing | All players | Created, marked as Latest |
+### Commit messages
 
-**Daily workflow**:
-1. New feature/bugfix cycle starts, version at `X.Y.Z-alpha.1` → each commit increments alpha N (`alpha.2`, `alpha.3`...)
-2. User says "publish beta" → change `mod_version` to `X.Y.Z-beta.1` → build → create GitHub Release (pre-release)
-3. After beta.N is published, **continue development locally**: version stays at `X.Y.Z-beta.N-alpha.M` (M starts from 1, each commit increments) — this is a *beta.N-internal development build*, not a new beta channel
-4. When accumulated changes are ready for public beta again → drop `-alpha.M` suffix → `X.Y.Z-beta.(N+1)` → build → create GitHub Release (pre-release)
-5. Breaking changes done and stable → remove all suffix → `X.Y.Z` release → create GitHub Release (Latest)
-
-**Version progression example**:
-```
-1.7.0-alpha.1        # Feature A implemented
-1.7.0-alpha.2        # Feature B implemented
-1.7.0-beta.1         # User says "publish", public beta
-1.7.0-beta.1-alpha.1 # Bug fix #1 on top of beta.1 (local only)
-1.7.0-beta.1-alpha.2 # Bug fix #2 on top of beta.1 (local only)
-1.7.0-beta.2         # User says "publish" again → promoted
-1.7.0-beta.2-alpha.1 # Polish work on top of beta.2 (local only)
-1.7.0-beta.3         # User says "publish" again → promoted
-1.7.0                # Breaking changes done + stable → full release
-```
-
-### GitHub Tag rules
-
-```
-v<MOD_VERSION>           # Release and beta
-v<MOD_VERSION>-<MC_TAG>  # Only add MC tag when multiple MC versions coexist
-
-Examples:
-v1.7.0
-v1.7.0-beta.1
-```
-
-Alpha versions do not create GitHub Tags — they are recorded in Git commit history only.
-
-### JAR naming
-
-Keep `mcai-<MC_VERSION>-<MOD_VERSION>.jar`, e.g. `mcai-26.1.2-1.7.0-alpha.1.jar`, `mcai-26.1.2-1.7.0-beta.1.jar`, `mcai-26.1.2-1.7.0.jar`. The filename encodes both MC compatibility and release channel info.
-
-### gradle.properties config
-
-```properties
-minecraft_version=26.1.2
-mod_version=1.7.0-beta.3   # Released beta (publish state)
-# mod_version=1.7.0-beta.3-alpha.1  # After beta.3 published, local dev build
-# mod_version=1.7.0-alpha.1        # Early development before first beta
-# mod_version=1.7.0                # Release
-```
-
-### Git Commit message format
-
-```
-<type>: <description>
-
-type values:
-feat:     New feature
-fix:      Bug fix
-refactor: Refactoring (no functional change)
-docs:     Documentation change
-chore:    Build/config/misc
-release:  Release commit
-```
-
-| Scenario | Example |
-|---|---|
-| Feature commit | `feat: add command chain cancellation` |
-| Fix commit | `fix: approval command uses wrong execution context` |
-| Release commit | `release: v1.7.0` |
-| Pre-release commit | `release: v1.7.0-beta.1` |
-
-### GitHub Release rules
-
-- Release: mark as `Latest`, include full release notes
-- Pre-release (alpha/beta): must check `Set as a pre-release`, note known issues in release notes
-- After pre-release stabilizes, promote to release (remove suffix), create new Tag and Release
-
-### Build Artifacts Directory
-
-Two ignored local directories may store build outputs; published artifacts are distributed through GitHub Releases:
-
-| Directory | Purpose | Structure | Example |
-|---|---|---|---|
-| `nightly-builds/` | Local development builds (not published) | `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` | `nightly-builds/26.1.2/1.7.0-beta.3-alpha.1/` |
-| `releases/` | Published releases (mirror GitHub tags) | `releases/<MC_VERSION>/<MOD_VERSION>/` | `releases/26.1.2/1.6.1/` |
-
-**Rules**:
-- Both directories nest by `<MC_VERSION>` first, then `<MOD_VERSION>` — flat version strings, no `v` prefix
-- No channel subdirectory (no `alpha/`, `beta/`) — version suffix itself (`alpha.N`, `beta.N-alpha.M`, `beta.N`) carries the channel info
-- JAR files inside always follow `mcai-<MC_VERSION>-<MOD_VERSION>.jar` naming (no `v` prefix in filename)
-- `-sources.jar` files are optional and may be omitted for local dev builds
+Use `<type>: <description>` with `feat`, `fix`, `refactor`, `docs`, `chore`, or `release`. For release commits, use a subject like `release: v1.7.2-beta.1`.
 
 ## Mojang 26.3 API Gotchas
 
@@ -374,7 +279,6 @@ Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rej
 - PersonaManager must validate JSON structure, check for duplicate `id`s, and perform path traversal security checks on `id`
 - Duplicate persona IDs are handled by alphabetical file order: first encountered file is kept, subsequent duplicates are skipped and logged as warnings
 - Persona list refresh includes detailed logging: total files, loaded count, failed count, and lists available persona IDs
-- Version numbering must follow strict channel progression: after beta.N is published, local development builds must use beta.N-alpha.M suffix (increment M) and cannot revert to standalone alpha.N
 - Build artifacts must be organized in a two-level directory structure: `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` for local development builds and `releases/<MC_VERSION>/<MOD_VERSION>/` for published versions; no channel subdirectories or 'v' prefixes
 
 ## Lessons Learned

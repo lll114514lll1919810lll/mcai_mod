@@ -1765,6 +1765,8 @@ MCAIMod (单例服务定位器)
 
 构建产物：`build/libs/mcai-26.1.2-<mod_version>.jar`
 
+`mod_version` 记录当前发布周期的语义版本。普通提交和重建沿用该版本，内部里程碑和公开发布按 [版本规则](AGENTS.md#versioning) 推进。Gradle 在配置阶段校验正式版、Alpha、Beta 及 Beta 后续内部构建的格式。
+
 ### 7.3 依赖清单
 
 | 依赖 | 版本 | scope | 说明 |

@@ -1,299 +1,148 @@
 # AGENTS.md
 
+Operating rules for coding agents in this repository. Deep reference: [CODE_WIKI.md](CODE_WIKI.md).
+
 ## Project
 
-MCAI — Minecraft Fabric mod (MC 26.1.2, Java 25, Mojang mappings) that integrates DeepSeek or other AI into the game for chat, command execution, knowledge base search, and automated player behavior review.
+MCAI is a Minecraft Fabric mod (Java 25, Mojang mappings) that plugs DeepSeek or any OpenAI-compatible API into the game: player chat, approval-gated command execution, automatic chat-log behavior review, and knowledge base search.
 
-**Branches**:
-- `main` — active development branch, tracks latest Minecraft version (currently 26.3)
-- `mc-26.2` — maintenance branch for Minecraft 26.2 / 26.1.2 stable line (this branch, for MC 26.1.2)
+- `gradle.properties` is the single source of truth for the Minecraft target and the mod version (`minecraft_version`, `mod_version`). Never hardcode either in code, JAR names, or docs.
+- `CODE_WIKI.md` documents architecture, module responsibilities, config fields, and the command matrix. Update it in the same change as any code change.
 
-All new features go to `main`; critical bugfixes may be cherry-picked to `mc-26.2`.
+## Branches
 
-## Build
+| Branch | Minecraft | Role |
+|---|---|---|
+| `main` | 26.3 | Active development — all new features land here first |
+| `mc-26.2` | 26.1.2 | Maintenance line for the stable release — critical fixes only |
+| `codex/mc-26.4` | 26.4 snapshots | Compatibility work for the next Minecraft version |
+
+- Features go to `main` and are ported forward. Critical bugfixes are cherry-picked to `mc-26.2` and `codex/mc-26.4`.
+- Branch-local, never copy between branches: `gradle.properties`, dependency pins in `build.gradle` (`loom`, `fabric`, `modmenu`), the `minecraft` range in `fabric.mod.json`, and the API-dependent command-registration code (see [Version-specific APIs](#version-specific-apis)).
+- Everything else — `src/main/java` logic, `src/test`, lang files, docs — stays identical across branches.
+
+## Build & test
 
 ```bash
-.\gradlew.bat build    # Produces build/libs/mcai-26.1.2-<mod_version>.jar
+.\gradlew.bat build      # -> build/libs/mcai-<minecraft_version>-<mod_version>.jar
+.\gradlew.bat test       # 208 unit tests / 16 classes (JUnit 5 + Mockito)
+.\gradlew.bat runClient  # dev client
 ```
 
-Requires **JDK 25** (see `gradle.properties` — `java.toolchain.languageVersion = 25`).
-
-There are **208 unit tests** across 16 test classes (`src/test/`) using JUnit 5 + Mockito, wired into `./gradlew test` and GitHub Actions CI. See the Development Roadmap for the remaining integration-test gap.
+- JDK 25 is mandatory (`java.toolchain.languageVersion = 25`); the Gradle 9.5.1 wrapper is committed.
+- CI runs `./gradlew build`; make sure `.github/workflows/ci.yml` `branches:` lists the branch you push to.
+- The remaining test gap is integration coverage for `ChatHandler` (message flow, concurrency cap, history truncation).
 
 ## Architecture
 
 ```
 src/main/java/com/example/mcai/
-├── MCAIMod.java              — Mod entry point (ModInitializer)
-├── api/
-│   ├── OpenAIClient.java     — DeepSeek API calls (tool-calling, streaming)
-│   └── ApiResult.java        — API response record
-├── handler/
-│   ├── ChatHandler.java      — Main chat processing (orchestrator)
-│   ├── AiLifecycleGate.java  — AI request lifecycle gate (old-world callback isolation)
-│   ├── ChatLog.java          — Server-wide chat log storage
-│   ├── ThinkingAnimation.java — "Thinking..." indicator
-│   ├── PlayerContextBuilder.java — Builds player context (weather, time, etc.)
-│   ├── CommandExecutionService.java — Command execution facade (public API)
-│   ├── CommandSafetyChecker.java — Normalization, forbidden list, strict whitelist (pure logic)
-│   ├── CommandApprovalManager.java — Global IDs, pending maps, unified cleanup
-│   ├── CommandChainExecutor.java — Single command / chain scheduling and result aggregation
-│   ├── ApprovalNotifier.java — Admin broadcast + clickable approve/reject/cancel
-│   ├── ToolDispatcher.java   — Routes AI tool calls to handlers
-│   └── CommandRegistry.java  — Registers all /ai* commands
-├── behavior/
-│   ├── ChatReviewSystem.java — Auto review orchestrator (30-min cycle)
-│   ├── ReviewEngine.java     — AI review processing
-│   ├── ReviewCommandRegistry.java — /aireview commands
-│   ├── PlayerBehaviorTracker.java — Per-player score persistence
-│   ├── PenaltyEvent.java     — Penalty record
-│   ├── PenaltyHistory.java   — Penalty history
-│   ├── AdminApprovalQueue.java — Pending kick approvals
-│   └── PlayerViolation.java  — Violation record
-├── config/
-│   └── ModConfig.java        — JSON config (config/mcai/config.json)
-├── client/
-│   ├── ModMenuIntegration.java — Mod Menu integration
-│   └── config/
-│       └── MCAIConfigScreen.java — Client-side config GUI
-└── kb/
-    ├── SearchProvider.java   — Search provider interface
-    ├── SearchResult.java     — Unified search result format
-    ├── SearchRouter.java     — Async search router (cancels timed-out tasks, bounded pool)
-    └── WikiSearchProvider.java — Online Wiki search via MediaWiki API
+  MCAIMod.java   entry point: lifecycle events, config watcher, per-world re-init
+  api/           ApiClient (HTTP/SSE transport) · OpenAIClient (facade, tool loop) · ToolDefinitions · ApiResult
+  handler/       ChatHandler (orchestrator) · ToolDispatcher · ChatLog · PlayerContextBuilder
+                 CommandExecutionService (facade) · CommandSafetyChecker · CommandApprovalManager
+                 CommandChainExecutor · ApprovalNotifier · AdminCommandAccess · CommandRegistry
+                 AiLifecycleGate · PersonaManager · AIDebugLogger · ThinkingAnimation
+  behavior/      ChatReviewSystem · ReviewEngine · ReviewCommandRegistry · PlayerBehaviorTracker
+                 PenaltyEvent · PenaltyHistory · PlayerViolation · AdminApprovalQueue
+  config/        ModConfig (config/mcai/config.json) · PromptLoader
+  kb/            SearchProvider · SearchResult · SearchRouter · WikiSearchProvider
+  client/        ModMenuIntegration · config/MCAIConfigScreen
 ```
 
-## Key Conventions
+Request flow: `!ai`/`/ai` → `ChatHandler` on a worker thread → context + history → `OpenAIClient` tool loop → `ToolDispatcher` → (commands) `CommandExecutionService` → approval future → reply validated by `AiLifecycleGate` → applied on the server thread.
 
-- **Mojang mappings only** — never use Yarn mappings (class/method names differ)
-- **i18n mandatory** — all user-facing strings use `Component.translatable("mcai.xxx")`, never hardcoded text. Language files: `src/main/resources/assets/mcai/lang/{en_us,zh_cn}.json`
-- **Documentation is bilingual, not mixed** — separate files: `README.md` (Chinese) + `README_EN.md` (English), same pattern for `USER_GUIDE`
-- **Config lives at runtime** in `config/mcai/` — never commit files from that directory
+### Runtime files (never commit)
+
+`config/mcai/` holds `config.json`, `system_prompt.txt`, `review_prompt.txt`, `personas/`; `logs/` and `run/` are local. Build archives go to `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` (internal) and `releases/<MC_VERSION>/<MOD_VERSION>/` (published), both untracked.
+
+## Conventions
+
+- **Mojang mappings only.** Never mix in Yarn names; multi-version support was dropped because it compiled and then crashed with `NoClassDefFoundError`.
+- **i18n mandatory.** All user-facing text is `Component.translatable("mcai.xxx")`; files are `src/main/resources/assets/mcai/lang/{en_us,zh_cn}.json`. Approval IDs use `%s`, not `%d`; re-apply color codes after every placeholder.
+- **Docs are bilingual, not mixed.** `README.md` (zh) + `README_EN.md` (en); same for `USER_GUIDE*`.
+- **Commit messages** are `<type>: <description>` with `feat`, `fix`, `refactor`, `docs`, `chore`, `release` (e.g. `release: v1.7.2-beta.1`).
 
 ## Versioning
 
-`mod_version` is the mod's Semantic Version. `minecraft_version` is the compatibility target. Choose the next version relative to the last stable release for the release line: increment MAJOR for breaking changes, MINOR for backward-compatible features, or PATCH for backward-compatible fixes. Reset the lower components when incrementing MAJOR or MINOR. Reassess the target if the scope changes before release.
+`mod_version` is the mod's Semantic Version; `minecraft_version` is the compatibility target. Pick the next version from the last stable release of that branch: MAJOR for breaking changes, MINOR for features, PATCH for fixes; reset lower components.
 
-### When to increment
-
-| Version | When to change it | Distribution |
+| Version | When | Distribution |
 |---|---|---|
-| `X.Y.Z-alpha.N` | Open the cycle at `alpha.1`. Increment N when cutting a distinct internal milestone before the first beta. | Local only |
-| `X.Y.Z-beta.N` | Start at `beta.1` for the first approved public beta. Increment N for each subsequent approved public beta of the same target. | GitHub pre-release |
-| `X.Y.Z-beta.N-alpha.M` | When development resumes after `beta.N`, start at `alpha.1`. Increment M when cutting a distinct internal milestone before the next public release. | Local only |
-| `X.Y.Z` | Drop the pre-release suffix when the target is approved for stable release. | GitHub Release, marked Latest |
+| `X.Y.Z-alpha.N` | Internal milestone (start at `alpha.1`) | Local only |
+| `X.Y.Z-beta.N` | Approved public beta (start at `beta.1`, bump N per beta) | GitHub pre-release |
+| `X.Y.Z-beta.N-alpha.M` | Development resumed after `beta.N` | Local only |
+| `X.Y.Z` | Target approved for stable | GitHub Release, marked Latest |
 
-Ordinary commits, reviews, merges, test runs, and rebuilds keep the current `mod_version`. Use the Git commit ID to identify the source revision of an internal build. Once a public beta or stable build is published, any revised public build needs a new version. After stable release, start a new cycle with the next appropriate MAJOR, MINOR, or PATCH.
+Ordinary commits, reviews, merges, and rebuilds keep the current version — identify internal builds by commit ID. Any revised *published* build needs a new version. Tags are `v<MOD_VERSION>`, suffixed with the Minecraft version when one mod version ships for several targets.
 
-Example for a patch after 1.7.1: `1.7.2-alpha.1` → `1.7.2-beta.1` → `1.7.2-beta.1-alpha.1` → `1.7.2-beta.2` → `1.7.2`. Intermediate development milestones are optional.
+## Version-specific APIs
 
-### Tags and artifacts
-
-- Use `v<MOD_VERSION>` for a public release. If the same mod version is published for multiple Minecraft targets, add the Minecraft version as a suffix where needed to distinguish the tags.
-- Internal alpha builds have no public tags or GitHub Releases.
-- Build from the versioned source before publishing. Include known issues in public beta notes and full release notes for stable releases.
-- Name JARs `mcai-<MC_VERSION>-<MOD_VERSION>.jar`. Optional local archives use `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` for internal builds and `releases/<MC_VERSION>/<MOD_VERSION>/` for published builds. Keep both directories out of Git.
-
-### Commit messages
-
-Use `<type>: <description>` with `feat`, `fix`, `refactor`, `docs`, `chore`, or `release`. For release commits, use a subject like `release: v1.7.2-beta.1`.
-
-## Mojang 26.3 API Gotchas
-
-- `ResourceLocation`/`Identifier` class location changed — not at `net.minecraft.util` or `net.minecraft.resources`
-- `CustomPacketPayload.type()` not `writeId()`
-- `Screenshot.captureScreenshot` requires `File` parameter
-- `JsonNull` from Xiaomi API can cause `ClassCastException` — guard with `isJsonNull()` before casting tool_calls
-- Thread scheduling: do not call `animation.shutdown()` — daemon threads self-clean; killing the scheduler causes permanent crash on world switch
-
-## Files That Need Care
-
-- `tools/wiki_to_kb.py` — wiki scraper, depends on `requests` and `beautifulsoup4`
-
-## Mojang ↔ Yarn Mapping Reference
-
-Cross-version porting reference:
-
-| Mojang (26.2) | Yarn (1.21.x) | Category |
-|----------------|---------------|----------|
-| `CommandSourceStack` | `ServerCommandSource` | Class |
-| `Commands.literal()` | `CommandManager.literal()` | Factory |
-| `Component.literal()` | `Text.literal()` | Text |
-| `ServerPlayer` | `ServerPlayerEntity` | Player |
-| `ServerLevel` | `ServerWorld` | World |
-| `player.level()` | `player.getEntityWorld()` | World access |
-| `server.getPlayerList()` | `server.getPlayerManager()` | Player mgmt |
-| `player.sendSystemMessage()` | `player.sendMessage()` | Messaging |
-| `src.sendFailure()` | `src.sendError()` | Error feedback |
-| `src.sendSuccess()` | `src.sendFeedback()` | Success feedback |
-| `player.isRemoved()` | `player.isDisconnected()` | Disconnect check |
-| `player.blockPosition()` | `player.getBlockPos()` | Position |
-| `LevelBasedPermissionSet.OWNER` | `LeveledPermissionPredicate.OWNERS` | Permission |
-| `KeyEvent` | N/A (new in 26.2) | Input |
-
-## Key Implementation Details
-
-### Approval Blocking
-
-```java
-CompletableFuture<String> future = new CompletableFuture<>();
-pendingFutures.put(key, future);
-String result = future.get(config.getApprovalTimeoutMinutes(), TimeUnit.MINUTES);
-```
-
-Four touch points: `executeCommand` (put+get), `approveCommand` (complete), `rejectCommand` (complete), `onPlayerDisconnect` (removeIf). Single commands **and** command chains both read `getApprovalTimeoutMinutes()` (no hardcoded 3 minutes), and the timeout path goes through the single unified cleanup `CommandApprovalManager.resolve(id, result)`, which removes the ID, the player index and completes the future (interrupting an in-progress chain) so no state is ever left behind.
-
-### Behavior Review
-
-- AI analyzes chat every 30 min
-- Three-tier: score → yellow card → red card
-- Admin messages marked `[管理员]` are unconditionally trusted
-- Recovers 5 pts per cycle, caps at 0
-
-## Known Pitfalls
-
-- **Mojang ↔ Yarn Incompatibility**: Compiles but crashes at runtime with `NoClassDefFoundError`. Solved by dropping multi-version support.
-- **ModMenu Version**: MC 26.3 requires `modmenu:20.0.1` or newer (Mojang build).
-- **Gradle Version**: Gradle 9.5.1 + Java 25, no compatibility issues.
-- **MC 26.3 SDL3 Migration**: 26.3 Snapshot 4 switched from GLFW to SDL3 for window management and input. `KeyEvent` and `Screen.keyPressed()` still work, but key codes may differ from GLFW scancodes.
-- **MC 26.2 API Change**: `Minecraft.setScreen()` removed, use `Minecraft.setScreenAndShow()` instead. Config screen must override `canInterruptWithAnotherScreen()` to return true.
-
-## Development Roadmap
-
-> Merged from DEVELOPMENT_PLAN.md (based on engineering assessment 2026-07-26). Rolling document, updated with each release.
-
-### Current Status Assessment
-
-| Dimension | Rating | Key metric |
+| Concern | `main` / `mc-26.2` | `codex/mc-26.4` |
 |---|---|---|
-| Module boundaries | Good | 5-layer separation (chat/command/review/kb/config) |
-| Security awareness | Strong | Approval flow, injection sanitization, tool call constraints |
-| Operability | Good | Hot reload, debug logging, admin commands |
-| Test coverage | Good | 208 unit tests, JUnit 5, GitHub Actions CI |
-| Code complexity | Improved | `OpenAIClient` split into 3 classes (95+165+210 lines) |
-| Concurrency robustness | Improved | Configurable timeouts, friendly queue-full handling |
+| Command arguments | Brigadier `StringArgumentType` / `LongArgumentType` | Mojang serializable `StringArgument` / `LongArgument` / `IntegerArgument` |
+| Admin gate | `.requires(CommandExecutionService::isAdminOrConsole)` | `AdminCommandAccess` (serializable requirement + `adminOnly()` wrapper) |
+| Dynamic suggestions | raw `SuggestionProvider` | `SuggestionProviders.serverOnly(...)` |
+| Running a parsed command | `getCommands().getDispatcher().execute(cmd, src)` | `parseBox().parse(...)` + `Commands.performCommand(src, parsed, cmd)`; `getDispatcher()` is unavailable |
+| `/aireview` registration | after `SERVER_STARTED`, through the stored dispatcher | inside `CommandRegistrationCallback` when `selection == DEDICATED` |
+| Command source | `CommandSourceStack` constructor with explicit args | `server.createCommandSourceStack().with*()` |
+| Mod Menu | `modmenu:20.0.1` | `modmenu:22.0.0-alpha.7` |
 
-### Priority Backlog
+## API gotchas
 
-#### P0 — Testing infrastructure (target v1.7.0) ✅
-- [x] Add JUnit 5 + Mockito (`testImplementation` in `build.gradle`)
-- [x] Unit tests: `OpenAIClient` (request building, response parsing, tool-call loop), `CommandExecutionService` (4 approval touch points), `SearchRouter` (online-first, 8s timeout), `KnowledgeBase` (removed — was dead code)
-- [ ] Integration test: `ChatHandler` (message flow, concurrency limiting, history truncation)
-- [x] GitHub Actions CI: `push`/`PR` triggers `./gradlew test` on JDK 25
-- [x] Goal: core module coverage > 60%, CI gates merges
+- `ResourceLocation` / `Identifier` moved — not at `net.minecraft.util` or `net.minecraft.resources`.
+- `CustomPacketPayload.type()`, not `writeId()`; `Screenshot.captureScreenshot` takes a `File`.
+- API JSON can return `JsonNull` — guard with `isJsonNull()` before casting `content` / `tool_calls`.
+- `Minecraft.setScreen()` is gone: use `setScreenAndShow()`, and the config screen must return `true` from `canInterruptWithAnotherScreen()`.
+- 26.3+ uses SDL3 input: `Screen.keyPressed(KeyEvent)` works, but key codes differ from GLFW scancodes.
 
-#### P1 — Refactor high-complexity modules
-- [x] Split `OpenAIClient` (519 lines) into: `ApiClient` (HTTP transport, 95 lines), `ToolDefinitions` (tool definitions, 165 lines), `OpenAIClient` (facade, 210 lines)
-- [x] Split `CommandExecutionService` (840 lines) into: `CommandSafetyChecker` (safety rules, pure logic), `CommandApprovalManager` (IDs, pending state, unified cleanup), `CommandChainExecutor` (scheduling/result aggregation), `ApprovalNotifier` (admin broadcast + buttons), and a facade preserving the public API
-- Principle: each class < 200 lines, single responsibility, independently testable
+### Mojang ↔ Yarn (porting reference)
 
-#### P2 — Concurrency & timeout hardening (partial)
-- [x] Make all timeouts configurable in `ModConfig` (connect/request/loop/wiki) instead of hardcoded
-- [x] Return friendly error on queue-full instead of silent drop
-- [x] Configurable non-admin concurrency cap (`aiMaxConcurrent`, `0` = unlimited)
-- [ ] Queue instead of reject when over limit
-- [ ] API retry 1-2x with exponential backoff on 5xx/network errors
-- [ ] Circuit breaker: short-circuit 30s after N consecutive failures
-- [ ] Load test with 10/20/50 concurrent players (P95/P99 latency); expose thread pool metrics in `/aistats`
-
-### Feature Evolution
-
-| Area | Planned features |
+| Mojang | Yarn (1.21.x) |
 |---|---|
-| Context management | History persistence per UUID (JSON), AI-summary compression past `contextMaxChars`, optional shared global channel, `/aicontext` usage visualization |
-| Review system | Per-player behavior profiles (violation-type distribution), `/aiappeal` appeal workflow, review whitelist, `/aireview export` (CSV/JSON), adaptive review interval based on chat volume |
-| Knowledge base | Online Wiki search, `/aikb list/reload/stats`, scheduled wiki sync |
-| Multi-model | Task-based model routing (chat/review/summary), endpoint health checks with failover, local Ollama/llama.cpp support, token cost tracking per model |
+| `CommandSourceStack` / `Commands.literal()` | `ServerCommandSource` / `CommandManager.literal()` |
+| `Component.literal()` | `Text.literal()` |
+| `ServerPlayer` / `ServerLevel` | `ServerPlayerEntity` / `ServerWorld` |
+| `player.level()` / `player.blockPosition()` | `player.getEntityWorld()` / `player.getBlockPos()` |
+| `server.getPlayerList()` | `server.getPlayerManager()` |
+| `sendSystemMessage` / `sendSuccess` / `sendFailure` | `sendMessage` / `sendFeedback` / `sendError` |
+| `player.isRemoved()` | `player.isDisconnected()` |
+| `LevelBasedPermissionSet.OWNER` | `LeveledPermissionPredicate.OWNERS` |
 
-### Quality & Security
+## Threading
 
-- **Code quality**: SpotBugs + Checkstyle in CI, eliminate `@SuppressWarnings`, Javadoc on all public APIs, dead code cleanup
-- **Observability**: structured JSON logs (ELK-ready), metrics exposure (call count/latency/error rate), separate audit log for commands/approvals/penalties, `AIDebugLogger` levels
-- **Security**: API key encryption at rest, second-pass command injection pattern check, tool output size limits (context-bomb guard), per-player/IP/global rate limiting
+- AI work runs on `MCAI-Worker` daemon threads; review cycles on `MCAI-Review`; config watching on `MCAI-ConfigWatcher`; each command chain on `MCAI-Chain-<id>`.
+- All Minecraft API calls (messages, commands) happen on the server thread via `server.execute(...)`.
+- Never call `animation.shutdown()` — daemon schedulers self-clean, and killing them crashes permanently on world switch.
+- Config watcher: shut the scheduler down *before* closing the `WatchService`, or `ClosedWatchServiceException` repeats on stop.
+- Once-only init: `onInitialize()` runs a single time, so `SearchRouter`, `ToolDispatcher`, and `ChatReviewSystem` must be rebuilt in `SERVER_STARTED`; `ChatHandler.toolDispatcher` is `volatile` with a setter for that reason.
 
-### Version Roadmap
+## Hard constraints
 
-| Version | Target | Content |
-|---|---|---|
-| v1.7.0 | 2026 Q4 | P0 testing, `OpenAIClient` split, configurable timeouts, rejection policy, CI pipeline |
-| v1.8.0 | 2027 Q1 | `CommandExecutionService` split, concurrency limiting, API retry, history persistence, behavior profiles |
-| v1.9.0 | 2027 Q2 | Multi-KB sources, KB hot reload, model routing, health checks, vector search (experimental) |
-| v2.0.0 | 2027 Q3 | Circuit breaker, structured logs + metrics, API key encryption, rate limiting, load test pass |
+- The AI never emits raw commands. Every command goes through the `execute_minecraft_command` tool; `handleResponse()` blocks replies that start with `/`.
+- Approval IDs are globally unique and incrementing — never list indices. Cancel is owner-only (`/aicancel`).
+- Strict whitelist: exact token match on root or root + one sub-command, rules restricted to 1–2 tokens of `[a-z0-9_-]`, invalid rules dropped with a warning. Prefix matching is forbidden (`data get` must not whitelist `data getevil`). `say`, `title`, `tell`, `msg`, `w`, `scoreboard`, `fetchprofile` are deliberately not whitelisted.
+- `CommandSafetyChecker.FORBIDDEN_ROOTS` must cover every command root registered by `CommandRegistry` / `ReviewCommandRegistry`; a missing entry would let the AI drive `/aikill` and friends.
+- Single commands and chains both read `approvalTimeoutMinutes` (no hardcoded timeout) and both clean up through `CommandApprovalManager.resolve(id, result)`, which drops the ID, the player index, and completes the future.
+- Command chains are capped by `maxChainCommands` (default 10) with 0–10 s intervals (`MAX_CHAIN_INTERVAL`).
+- Every AI reply passes `AiLifecycleGate` before it reaches history, the chat log, or a player, so a world switch or restart cannot leak an old reply. Chat logs are cleared on world entry.
+- Cooldown and concurrency rejections are private — the error goes to the requester only, and the check runs *before* any chat broadcast. `aiMaxConcurrent = 0` means unlimited and must survive validation.
+- Behavior review is a three-tier ladder — score → yellow card → red card — driven by `reviewIntervalMinutes` (30), `yellowCardThreshold` (−30), `redCardThreshold` (−60) and `scoreRecoveryPerInterval` (5), recovering toward 0 and never above. Admin players are labelled `(管理员)` in the roster sent to the AI and skipped by `ReviewEngine` before any penalty is applied.
+- Review can use its own endpoint/key/model; empty fields fall back to the chat config. `/airesetprompts` is admin/console only; `/aireload` rescans `config/mcai/personas/` and falls back to `default` (persisted) when the active persona is missing or invalid.
+- `AIDebugLogger` is stopped on `SERVER_STOPPING` to reset its flag and close file handles.
+- Ship a forced resource pack (`mcai-lang-pack.zip`) for translation when the client mod is absent; installing MCAI on both sides is the recommended setup.
 
-### Technical Debt Registry
+## Regression traps
 
-| ID | Debt | Impact | Interest | Target version | Status |
-|---|---|---|---|---|---|
-| TD-001 | `CommandExecutionService` 750 lines | Maintenance | High | v1.7.2 | **Done** (split into 5 single-responsibility classes) |
-| TD-002 | `OpenAIClient` 519 lines | Maintenance | High | v1.7.0 | **Done** |
-| TD-003 | No tests | Regression risk | Critical | v1.7.0 | **Done** |
-| TD-004 | Hardcoded timeouts | Ops | Medium | v1.7.0 | **Done** |
-| TD-005 | Silent drop on full queue | UX | Medium | v1.7.0 | **Done** |
-| TD-006 | `ModConfig` 453 lines | Config bloat | Medium | v1.8.0 | Open |
-| TD-007 | In-memory history only | Lost on restart | Medium | v1.8.0 | Open |
-| TD-008 | No audit log | Compliance | Low | v2.0.0 | Open |
+- Approval methods (`approve*` / `reject*`) must not send error messages — `CommandRegistry` centralizes error handling, otherwise a successful chain reports "invalid ID".
+- Never cache `SearchRouter` or `ToolDispatcher` across `/aireload` or world restarts; fetch the current instance from `MCAIMod`.
+- Timed-out searches need `future.cancel(true)` plus a bounded pool, or stuck tasks starve the pool.
+- The approval timeout exists in config — a hardcoded 3 minutes desynchronized the UI hint from the real wait.
+- Mocking Minecraft classes is impractical; extract pure logic (`CommandSafetyChecker`, `CommandApprovalManager`, `AiLifecycleGate`, `ModConfig.load(Path)`) to keep security paths unit-testable.
 
-## Build Checklist
+## Open work
 
-- [ ] Clean working tree (`git status`)
-- [ ] `gradle.properties` correct
-- [ ] Run `.\gradlew.bat build`
-- [ ] `build/libs/mcai-<version>.jar` exists
-
-## Hard Constraints
-- All Minecraft commands must be executed through the `execute_minecraft_command` tool, not directly from AI text responses
-- Pending approval commands must use globally unique incrementing IDs instead of list indices
-- Strict-mode whitelist matching must be exact (command root, or root + one sub-command level) — never string-prefix based. `safeCommands` rules are validated to 1–2 tokens matching `[a-z0-9_-]`, and invalid rules must be dropped with a warning. `say`/`title`/`tell`/`msg`/`w`/`scoreboard`/`fetchprofile` are deliberately NOT whitelisted (they send messages, show titles or change the scoreboard)
-- `CommandSafetyChecker.FORBIDDEN_ROOTS` (Mod-internal commands the AI may never invoke) must cover every command root registered by `CommandRegistry` / `ReviewCommandRegistry`. v1.7.2 filled the gaps (`aikb`, `aikill`, `aicontrol`, `aidebug`, `aipersona`, `airesetprompts`, `aireview`, `aiscore`) — a missing entry would let the AI trigger dangerous ops commands such as `/aikill` or `/airesetprompts`
-- Single commands and command chains must both read `approvalTimeoutMinutes`; both cleanup paths must go through `CommandApprovalManager.resolve(id, result)`
-- Every AI reply must be validated against `AiLifecycleGate` before writing to conversation history, the chat log or player messages, so a world switch or server restart can never leak an old reply into the new world
-- Configuration watcher must first shutdown the scheduler before closing the WatchService to prevent loop errors
-- Command chains (via `execute_command_chain` tool) can contain up to 10 commands with 0-10 second execution intervals
-- Players can only cancel their own pending approval commands/chains using `/aicancel`
-- Non-admin players in cooldown period must be directly rejected without message broadcasting
-- Server must use a forced resource pack (`mcai-lang-pack.zip`) for translation when client mod is not installed
-- Client and server should both install the MCAI mod for optimal translation and UI experience
-- Review system can be configured with separate model settings; if not configured, it defaults to the chat system's model configuration
-- `/airesetprompts` command is restricted to admin/console use only
-- AIDebugLogger must be stopped during `SERVER_STOPPING` event to reset enabled flag and close file handles
-- Chat logs must be cleared when entering a new world to prevent cross-world data leakage
-- `/aireload` command must refresh persona list by rescanning `config/mcai/personas/` directory for JSON files
-- If active persona file is deleted or invalid, system must auto-fallback to `default` persona and persist change to `config.json`
-
-# Project Memory
-## Engineering Conventions
-- **CODE_WIKI.md Real-time Synchronization**: After every code modification (adding classes, modifying function signatures, changing behavior/flow, adjusting configuration fields, adding/removing commands, etc.), must synchronously update the corresponding sections in `CODE_WIKI.md` to keep documentation consistent with code; documentation includes sections for architecture, module responsibilities, key classes and functions, dependencies, operation methods, etc.; after modifications, must check and update affected sections
-- Language files must use `%s` format specifier for approval IDs (changed from `%d`)
-- Command execution requires admin approval for dangerous commands, determined by strict whitelist/blacklist checks
-- Search functionality uses a provider-based architecture with `SearchProvider`/`SearchResult` abstractions
-- `/aikb` command returns 7 search results (increased from 5)
-- Approval notifications include clickable buttons for `[批准]`, `[拒绝]`, and `[取消]` actions
-- Minecraft color codes must be re-applied after `%s`/`%d` placeholders to maintain consistent text styling
-- Approval/rejection methods (`approveCommand`/`rejectCommand`/`approveChain`/`rejectChain`) must not send error messages; error handling centralized in `CommandRegistry`
-- `/aikb` command displays "§7[AI] 搜索中..." instead of "§7[AI] 思考中..." during search execution
-- PromptLoader handles system and review prompts, with `reset()` method to force overwrite prompt files
-- ModConfig contains `resetPromptFiles()` method to reset both prompt files and clear cache
-- ReviewEngine uses `ModConfig.getReviewPrompt()` instead of inline `REVIEW_PROMPT` constant
-- Search failure handling: AI must abandon search attempts, not reveal error codes/HTTP status, and respond with "搜索功能暂时不可用，请稍后再试。" before continuing other tasks
-- Persona files must be structured JSON with required fields: `id`, `name`, `content`; `summary` is optional
-- PersonaManager must validate JSON structure, check for duplicate `id`s, and perform path traversal security checks on `id`
-- Duplicate persona IDs are handled by alphabetical file order: first encountered file is kept, subsequent duplicates are skipped and logged as warnings
-- Persona list refresh includes detailed logging: total files, loaded count, failed count, and lists available persona IDs
-- Build artifacts must be organized in a two-level directory structure: `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` for local development builds and `releases/<MC_VERSION>/<MOD_VERSION>/` for published versions; no channel subdirectories or 'v' prefixes
-
-## Lessons Learned
-- Using list indices for approval IDs caused number drift and potential approval of wrong commands
-- Closing WatchService before scheduler shutdown led to repeated `ClosedWatchServiceException` on server stop
-- Synchronous Wiki API calls in `/aikb` command blocked the server main thread, causing game tick pauses ("回弹")
-- `koa-connect` wrapper caused ctx leaks when migrating Express middleware to Koa
-- `approveCommand` sending immediate error messages led to false "invalid ID" prompts even when `approveChain` succeeded
-- `CommandRegistry` caching old `SearchRouter` references caused `/aikb` failure after `/aireload`; must fetch current `SearchRouter` from `MCAIMod` on each execution
-- Exiting single-player world without `/aidebug stop` caused silent failure on subsequent `/aidebug start` due to unreset `enabled` flag and unclosed file handles
-- `onInitialize()` only runs once; `SearchRouter` (with thread pool) must be reinitialized in `SERVER_STARTED` event to avoid dead thread pool errors when re-entering single-player worlds
-- `ChatHandler` holding a final `ToolDispatcher` reference caused search failures in AI conversations after server restart; `toolDispatcher` must be made volatile with a `setToolDispatcher()` method to update references
-- Prefix matching (`command.startsWith(safe)`) in the strict-mode whitelist let `data get` also whitelist `data getevil`; safety rules must tokenize the command and match the root/sub-command exactly
-- `ModConfig` forcing `aiMaxConcurrent < 1 → 1` silently turned "0 = unlimited" into "1"; validation must preserve 0 and treat negatives as 0
-- The approval timeout was hardcoded to 3 minutes while `approvalTimeoutMinutes` existed in the config; timeouts must be read from config so the UI hint and the real wait agree
-- Timed-out wiki tasks were never cancelled, so stuck tasks accumulated and could exhaust the search pool; `future.cancel(true)` plus a bounded pool that fails fast keeps searches available
-- AI requests running across a world switch wrote their replies into the next world's history and chat log; a monotonically increasing lifecycle generation checked at both the worker and the server-thread callback is required
-- Mocking Minecraft classes in tests is impractical; extracting pure logic (`CommandSafetyChecker`, `CommandApprovalManager`, `AiLifecycleGate`) and a lazy `FabricLoader`-free `ModConfig.load(Path)` makes the security-critical paths directly unit-testable
+- Integration test for `ChatHandler` (flow, concurrency cap, history truncation).
+- Queue instead of reject when the concurrency cap is hit; API retry with backoff; circuit breaker; load test.
+- `ModConfig` is oversized, history is memory-only, and there is no audit log.
+- `tools/wiki_to_kb.py` needs `requests` and `beautifulsoup4`.

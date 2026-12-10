@@ -4,20 +4,7 @@
 
 ## 开发与验证
 
-需要 Git 和 JDK 25。克隆仓库并切换到目标分支：
-
-```powershell
-git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
-cd mcai_mod
-git checkout mc-26.2  # 新功能改用 main
-.\gradlew.bat test
-.\gradlew.bat build
-
-# 打包发布产物与 SHA256SUMS.txt（输出到 build/dist/）
-.\gradlew.bat assembleDist
-```
-
-Linux/macOS 使用 `./gradlew test` 和 `./gradlew build`。构建文件输出到 `build/libs/`；`nightly-builds/` 和 `releases/` 是可选的本地归档目录，均不纳入 Git。正式包通过 GitHub Releases 分发，运行时配置 `config/mcai/` 也不应提交。
+安装 Git 和 JDK 25，在目标分支的工作区运行 `.\gradlew.bat build assembleDist`（Windows），或 `./gradlew build assembleDist`（Linux/macOS）。`build/libs/` 保存构建产物，`build/dist/` 保存分发文件及 `SHA256SUMS.txt`。需要本地归档时运行 Gradle 的 `archiveNightly` 任务。Git 忽略 `build/`、`nightly-builds/` 和旧的 `releases/`；公开版本由 [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) 分发。
 
 ## 提交更改
 

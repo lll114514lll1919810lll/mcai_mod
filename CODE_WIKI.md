@@ -26,14 +26,16 @@
 |---|---|
 | 项目名称 | MCAI（AI Assistant for Minecraft） |
 | Mod ID | `mcai` |
-| Minecraft 版本 | 26.1.2（当前分支；26.3 开发见 `main`） |
+| Minecraft 目标版本 | [gradle.properties](gradle.properties) 中的 `minecraft_version` |
 | Java 版本 | 25 |
-| 构建系统 | Gradle 9.5.1 + Fabric Loom 1.14.1 |
-| Fabric Loader | 0.19.2 |
-| Fabric API | 0.149.1+26.1.2 |
+| 构建系统 | Gradle Wrapper + Fabric Loom（见 `loom_version`） |
+| Fabric Loader | `loader_version` |
+| Fabric API | `fabric_version` |
 | 映射 | Mojang Mappings |
 | 许可证 | MIT |
 | 目标环境 | 专用服务器 + 客户端（`environment: *`） |
+
+分支职责见 [AGENTS.md](AGENTS.md#branches)，每个分支的构建目标以其 `gradle.properties` 为准。
 
 ### 1.2 核心功能
 
@@ -1741,10 +1743,10 @@ MCAIMod (单例服务定位器)
 | 要求 | 版本 |
 |---|---|
 | JDK | 25（必须，`java.toolchain.languageVersion = 25`） |
-| Gradle | 9.5.1（内置 wrapper） |
-| Fabric Loader | 0.19.2 |
-| Fabric API | 0.149.1+26.1.2 |
-| Minecraft | 26.1.2 |
+| Gradle | 见 [Gradle Wrapper 配置](gradle/wrapper/gradle-wrapper.properties) |
+| Fabric Loader | `loader_version` |
+| Fabric API | `fabric_version` |
+| Minecraft | `minecraft_version` |
 | 映射 | Mojang Mappings |
 
 ### 7.2 构建命令
@@ -1777,42 +1779,26 @@ MCAIMod (单例服务定位器)
 
 `gradle.properties` 集中定义 Minecraft、Fabric Loader 和 Fabric API 的版本。`processResources` 默认将 `fabric.mod.json` 的 `version` 展开为 `${mod_version}+mc${minecraft_version}`；`JavaCompile` 统一启用 UTF-8 编码、Java 25 release 与 `-Xlint:deprecation,unchecked,fallthrough`。
 
-`mod_version` 遵循标准 SemVer 2.0.0（`X.Y.Z`、`X.Y.Z-alpha.N`、`X.Y.Z-beta.N`、`X.Y.Z-rc.N`），Gradle 在配置阶段自动校验格式。发布 Tag 统一采用 `v<mod_version>-mc<minecraft_version>`；推送 Tag 到 GitHub 后，`.github/workflows/release.yml` 会校验 Tag 与 `gradle.properties` 一致并自动跑 `./gradlew check assembleDist` 后发布 GitHub Release（预发布版本自动标记为 Pre-release）。CI（`.github/workflows/ci.yml`）覆盖 `main`、`mc-26.2` 与 `codex/mc-26.4` 三条分支。
+`mod_version` 按 SemVer 发布。日常修改沿用当前版本，正式分发的新构建按 [版本规则](AGENTS.md#versioning) 升版。推送 `v<mod_version>-mc<minecraft_version>` 后，[发布工作流](.github/workflows/release.yml) 核对标签与 `gradle.properties`，执行 `./gradlew check assembleDist`，然后将 `build/dist/` 作为 GitHub Release 附件。Beta 和 RC 标记为预发布，稳定版标记为 Latest。
+
+[CI](.github/workflows/ci.yml) 在三个维护分支运行 `./gradlew build assembleDist`，将 `build/dist/` 作为 Actions 构建产物上传并保留 14 天。`nightly-builds/` 是本地开发归档。Git 忽略 `build/`、`nightly-builds/` 和旧的 `releases/` 目录。
 
 ### 7.3 依赖清单
 
 | 依赖 | 版本 | scope | 说明 |
 |---|---|---|---|
-| Fabric Loader | 0.19.2 | implementation | Fabric Mod 加载器 |
-| Fabric API | 0.149.1+26.1.2 | implementation | 事件 API（聊天/生命周期/连接） |
-| Mod Menu | 20.0.1 | compileOnly | Mod 配置 GUI 入口 |
-| Gson | (Maven Central latest) | transitive | JSON 解析（ToolDispatcher, ModConfig 等） |
+| Fabric Loader | `loader_version` | implementation | Fabric Mod 加载器 |
+| Fabric API | `fabric_version` | implementation | 事件 API（聊天/生命周期/连接） |
+| Mod Menu | `build.gradle` | compileOnly | 模组配置界面入口，客户端可选 |
+| Gson | 随 Minecraft 依赖解析 | transitive | JSON 解析 |
 | slf4j | (Fabric API 传递) | transitive | 日志 |
 | Java HttpClient | JDK 25 内置 | - | OpenAIClient + WikiSearchProvider |
 
 ### 7.4 部署步骤
 
-```bash
-# 1. 将 JAR 放入 mods/ 目录
-cp build/libs/mcai-26.1.2-1.7.2-alpha.2.jar minecraft_server/mods/
-
-# 2. 首次启动后配置文件自动生成
-#    config/mcai/config.json       —— 主配置
-#    config/mcai/system_prompt.txt —— 系统提示词（默认自动写入）
-#    config/mcai/review_prompt.txt —— 审查提示词（默认自动写入）
-#    config/mcai/personas/         —— 人格目录（内置自动提取）
-
-# 3. 编辑 config.json 填入 API Key
-#    "apiEndpoint": "https://api.deepseek.com",
-#    "apiKey": "sk-xxx",
-#    "model": "deepseek-v4-flash"
-
-# 4. 启动服务器
-java -Xmx4G -jar server.jar
-
-# 6. 可选：服务器安装资源包强制翻译
-#    客户端未装 Mod 时，使用 build/libs/ 或 build/dist/ 生成的 mcai-lang-pack-<mc>-<ver>.zip 作为服务器资源包
-```
+1. 从 GitHub Releases 下载与游戏版本匹配的 `mcai-<minecraft_version>-<mod_version>.jar`，或从当次构建的 `build/libs/` / `build/dist/` 取得该文件。将模组 JAR 放入服务端的 `mods/`。
+2. 启动服务端以生成 `config/mcai/config.json` 及提示词文件。编辑配置，填写 API Key、端点和模型。
+3. 配置自动重载，也可用 `/aireload` 手动重载。未装 MCAI 的客户端可以使用[服务器语言资源包](USER_GUIDE.md#服务器语言资源包)。
 
 ---
 
@@ -2176,6 +2162,5 @@ mcai.{模块}.{功能}[.{子功能}]
 
 ---
 
-> **文档版本**: 2026-11-16 —— 同步代码到 `mc-26.2` 分支 (1.7.2-alpha.2，本地开发构建，未发布)
 > **维护者**: MCAI 项目团队
-> **对应 Mod 版本**: 1.7.2-alpha.2 / Minecraft 26.1.2
+> **当前构建版本**见 [gradle.properties](gradle.properties) 中的 `mod_version` 和 `minecraft_version`。

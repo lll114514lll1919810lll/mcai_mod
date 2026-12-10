@@ -5,7 +5,6 @@
 # MCAI - Minecraft AI 助手
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Fabric](https://img.shields.io/badge/Fabric-26.1.2-blue.svg)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://www.oracle.com/java/technologies/downloads/)
 
 </div>
@@ -26,7 +25,7 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 | 让 AI 执行命令 | `/ai 给我一把钻石剑`（管理员审批） |
 | 让 AI 批量执行命令 | `/ai 帮我建个红石电路`（命令链，一次审批） |
 | 查看行为分 | `/aiscore` |
-| 搜索知识库 | `/aikb 附魔`（可启用在线 Wiki） |
+| 搜索知识库 | `/aikb 附魔` |
 | 管理员审批 | `/aiaccept <id>` 批准 / `/aireject <id>` 拒绝 |
 | 取消待审批命令 | `/aicancel` 取消最近一条 / `/aicancel all` 取消全部 |
 
@@ -45,7 +44,7 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 - 三级处罚：扣分 -> 黄牌警告 -> 红牌踢出
 
 ### 安全审批
-- 危险命令需要管理员手动批准，默认 10 分钟超时自动取消，可通过 `approvalTimeoutMinutes` 配置
+- 危险命令需要管理员批准。单条命令和命令链默认等待 10 分钟，超时自动取消。等待时间由 `approvalTimeoutMinutes` 控制
 - 严格模式下仅白名单安全命令免审批
 - AI 直接输出以 `/` 开头的文本命令会被拦截，所有命令必须通过 Tool 执行，走统一审批流程
 - **命令链**：AI 可将多条命令打包为一个审批单元（`execute_command_chain`），管理员一次批准即可全部执行，支持设置命令间执行间隔
@@ -60,27 +59,20 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 ## 安装
 
 ### 你需要准备
-- Minecraft **Fabric 服务端 26.1.2**
-- [Fabric API](https://modrinth.com/mod/fabric-api)（匹配 Minecraft 版本）
+- Minecraft、Fabric Loader 和 Fabric API 的版本见本分支的 [gradle.properties](gradle.properties)
 - [Java](https://www.oracle.com/java/technologies/downloads/) 25
-- 一个 [DeepSeek API Key](https://platform.deepseek.com)
+- [DeepSeek](https://platform.deepseek.com) 或其他 OpenAI 兼容服务的 API Key
 
 ### 安装步骤
-1. 从 [Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) 下载最新版 JAR
-2. 放入 `mods/` 文件夹
+1. 从 [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) 下载与游戏版本匹配的 `mcai-<MC_VERSION>-<MOD_VERSION>.jar`，也可[从源码构建](#构建)。
+2. 将模组 JAR 和 Fabric API 放入服务端的 `mods/` 文件夹
 3. 启动服务端，自动生成配置
 4. 编辑 `config/mcai/config.json`，填入 API Key
 5. 配置自动热重载，或执行 `/aireload` 手动重载
 
-### 客户端资源包（可选但推荐）
+### 客户端语言资源包
 
-如果玩家客户端**未安装 MCAI mod**，AI 相关的翻译文本将无法显示。我们提供了专用语言资源包：
-
-1. 从 [Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases)（或本地运行 `./gradlew build` / `./gradlew assembleDist` 后的 `build/libs/`、`build/dist/`）获取 `mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip`
-2. 放入 `.minecraft/resourcepacks/` 文件夹
-3. 在游戏中启用该资源包
-
-> 服主也可在 `server.properties` 中配置强制下载（见 [服主使用手册](USER_GUIDE.md)）。
+未安装 MCAI 的客户端可加载 `mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip` 显示模组翻译。资源包可从对应的 GitHub Release 获取，也可本地构建。将 ZIP 放入 `.minecraft/resourcepacks/` 并在游戏内启用，或由[服务器统一下发](USER_GUIDE.md#服务器语言资源包)。
 
 ### 双端装载推荐
 
@@ -94,12 +86,12 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 
 模组同样支持**单人游戏**（无需专用服务端）：
 
-1. 安装 **Fabric 客户端**（与服务端同一版本 26.1.2）
-2. 将 JAR 放入 `.minecraft/mods/` 文件夹
+1. 按 [gradle.properties](gradle.properties) 安装对应版本的 Fabric 客户端和 Fabric API
+2. 将模组 JAR 和 Fabric API 放入 `.minecraft/mods/`
 3. 启动游戏，进入单人世界
-4. 配置文件和命令与服务端完全一致
+4. 配置文件位于游戏目录下的 `config/mcai/config.json`
 5. 你是世界 owner，默认拥有所有管理权限
-6. （可选）安装 [Mod Menu](https://modrinth.com/mod/modmenu) 可在游戏内直接修改配置
+6. （可选）安装与游戏版本匹配的 [Mod Menu](https://modrinth.com/mod/modmenu)，可在游戏内直接修改配置
 
 > 提示：单人模式下行为审查系统自动关闭（单人无需审查）。
 
@@ -206,19 +198,11 @@ AI 知识搜索通过在线 Wiki 实现，无需手动导入数据。
 
 ## 构建
 
-```bash
-git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
-cd mcai_mod
-git checkout mc-26.2
-.\gradlew.bat build assembleDist
-# 产物: build/dist/mcai-<MC_VERSION>-<MOD_VERSION>.jar 与 mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip
-```
-
-需要 JDK 25。
-
----
+安装 JDK 25 后，在目标分支的工作区运行 `.\gradlew.bat build assembleDist`（Windows）或 `./gradlew build assembleDist`（Linux/macOS）。构建产物位于 `build/libs/`，分发任务会将模组 JAR、源码 JAR、语言资源包 ZIP 和 `SHA256SUMS.txt` 汇总到 `build/dist/`。
 
 ## 下载
+
+下载前请核对发布标题或 `v<MOD_VERSION>-mc<MC_VERSION>` 标签中的 Minecraft 版本。
 
 ### 稳定版（推荐）
 
@@ -234,7 +218,7 @@ git checkout mc-26.2
 
 ### 开发版（Nightly）
 
-从 `mc-26.2` 分支自行构建开发版，参见上面的构建说明。输出位于 `build/libs/`；如需归档，可放入本机 `nightly-builds/<MC_VERSION>/<MOD_VERSION>/`。开发构建不纳入 Git 跟踪。
+从目标分支[本地构建](#构建)。需要归档时，运行 `.\gradlew.bat archiveNightly` 或 `./gradlew archiveNightly`，将分发文件复制到本地的 `nightly-builds/<MC_VERSION>/<MOD_VERSION>/`。Git 会忽略该目录。
 
 ---
 

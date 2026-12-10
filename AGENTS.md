@@ -13,8 +13,8 @@ MCAI is a Minecraft Fabric mod (Java 25, Mojang mappings) that plugs DeepSeek or
 
 | Branch | Minecraft | Role |
 |---|---|---|
-| `main` | 26.3 | Active development — all new features land here first |
-| `mc-26.2` | 26.1.2 | Maintenance line for the stable release — critical fixes only |
+| `main` | See `minecraft_version` | Active development |
+| `mc-26.2` | See `minecraft_version` | Maintenance line for critical fixes |
 | `codex/mc-26.4` | See `minecraft_version` | Compatibility work for the 26.4 line |
 
 - Features go to `main` and are ported forward. Critical bugfixes are cherry-picked to `mc-26.2` and `codex/mc-26.4`.
@@ -56,7 +56,7 @@ Request flow: `!ai`/`/ai` → `ChatHandler` on a worker thread → context + his
 
 ### Runtime files (never commit)
 
-`config/mcai/` holds `config.json`, `system_prompt.txt`, `review_prompt.txt`, `personas/`; `logs/` and `run/` are local. Build archives go to `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` (internal) and `releases/<MC_VERSION>/<MOD_VERSION>/` (published), both untracked.
+`config/mcai/` holds `config.json`, `system_prompt.txt`, `review_prompt.txt`, `personas/`; `logs/` and `run/` are local. Run `archiveNightly` to copy the distribution to `nightly-builds/<MC_VERSION>/<MOD_VERSION>/` locally. Git ignores `build/`, `nightly-builds/`, and the legacy `releases/` directory. GitHub Releases distributes published builds. Keep the Gradle Wrapper JAR in Git.
 
 ## Conventions
 
@@ -76,7 +76,7 @@ Request flow: `!ai`/`/ai` → `ChatHandler` on a worker thread → context + his
 | `X.Y.Z-rc.N` | Release candidate ready for final verification | GitHub pre-release |
 | `X.Y.Z` | Target approved for stable | GitHub Release, marked Latest |
 
-Ordinary commits, reviews, merges, and rebuilds keep the current `mod_version` — `build.gradle` embeds `Git-Commit`, `Git-Branch`, and `Git-Dirty` in the JAR `META-INF/MANIFEST.MF`, and expands `fabric.mod.json`'s `version` to `${mod_version}+mc${minecraft_version}`. Any revised *published* build needs a new version. Git tags use the unified format `v<MOD_VERSION>-mc<MC_VERSION>` (pushed tags trigger `.github/workflows/release.yml`, which validates the tag against `gradle.properties` and publishes `build/dist/*`).
+Ordinary commits, reviews, merges, and rebuilds keep the current `mod_version` — `build.gradle` embeds `Git-Commit`, `Git-Branch`, and `Git-Dirty` in the JAR `META-INF/MANIFEST.MF`, and expands `fabric.mod.json`'s `version` to `${mod_version}+mc${minecraft_version}`. Any revised *published* build needs a new version. Keep alpha tags local. The release workflow runs for matching pushed tags, including alpha tags. For a public release, push a `v<MOD_VERSION>-mc<MC_VERSION>` tag. The [release workflow](.github/workflows/release.yml) validates it against `gradle.properties` and publishes the files in `build/dist/`.
 
 ## Version-specific APIs
 
@@ -87,7 +87,7 @@ Ordinary commits, reviews, merges, and rebuilds keep the current `mod_version` �
 | Dynamic suggestions | raw `SuggestionProvider` | `SuggestionProviders.serverOnly(...)` |
 | Running a parsed command | `getCommands().getDispatcher().execute(cmd, src)` | `parseBox().parse(...)` + `Commands.performCommand(src, parsed, cmd)`; `getDispatcher()` is unavailable |
 | `/aireview` registration | after `SERVER_STARTED`, through the stored dispatcher | inside `CommandRegistrationCallback` when `selection == DEDICATED` |
-| Command source | `CommandSourceStack` constructor with explicit args | `server.createCommandSourceStack().with*()` |
+| Command source | `createCommandSourceStack().with*()` on `main`. Explicit `CommandSourceStack` constructor on `mc-26.2` | `server.createCommandSourceStack().with*()` |
 | Mod Menu pin | `build.gradle` | `modmenu_version` in `gradle.properties` |
 
 ## API gotchas

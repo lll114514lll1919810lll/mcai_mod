@@ -19,7 +19,7 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 | AI executes commands | `/ai give me a diamond sword` (admin approval) |
 | AI batch commands | `/ai build a redstone circuit` (command chain, one approval) |
 | Check behavior score | `/aiscore` |
-| Search wiki | `/aikb enchantment` (online Wiki available) |
+| Search wiki | `/aikb enchantment` |
 | Admin approve | `/aiaccept <id>` approve / `/aireject <id>` reject |
 | Cancel pending | `/aicancel` cancel latest / `/aicancel all` cancel all |
 
@@ -40,7 +40,7 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 
 ### Admin Approval
 - Dangerous commands (op, ban, kick) require manual admin approval
-- 3-minute timeout auto-cancels pending approvals
+- Single-command and command-chain approvals expire after 10 minutes by default. Set `approvalTimeoutMinutes` to change the timeout.
 - Strict mode: only whitelisted safe commands skip approval
 - AI text starting with `/` is blocked; all commands must go through the Tool system and the unified approval flow
 - **Command Chain**: AI can batch multiple commands into a single approval unit (`execute_command_chain`), admin approves once to execute all, with configurable intervals between commands
@@ -55,26 +55,31 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 ## Installation
 
 ### Requirements
-- The Minecraft, Fabric Loader, and Fabric API versions in this branch's [gradle.properties](gradle.properties)
+- Minecraft, Fabric Loader, and Fabric API versions are listed in this branch's [gradle.properties](gradle.properties)
 - [Java](https://www.oracle.com/java/technologies/downloads/) 25
-- A [DeepSeek API Key](https://platform.deepseek.com) (or any OpenAI-compatible API)
+- A [DeepSeek API Key](https://platform.deepseek.com) or credentials for another OpenAI-compatible API
 
 ### Steps
-1. Run `./gradlew build` on the target branch and take the JAR matching your game from `build/libs/` (without `-sources`)
-2. Place it in `mods/` folder
+1. Get `mcai-<MC_VERSION>-<MOD_VERSION>.jar` for your Minecraft version from [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) or [build it locally](#build).
+2. Put the mod JAR and Fabric API in the server's `mods/` folder
 3. Start the server to auto-generate config
 4. Edit `config/mcai/config.json`, fill in your API Key
-5. Config auto-reloads; or run `/aireload` manually
+5. Config auto-reloads. You can also run `/aireload` manually.
+
+### Client language resource pack
+
+Clients without MCAI can load `mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip` to display translated mod text. Download the pack from the same release as the mod or build it locally. Put it in `.minecraft/resourcepacks/` and enable it in the game. Server owners can also [distribute it through the server](USER_GUIDE_EN.md#server-language-resource-pack).
+
 ### Single-Player Usage
 
-The mod works in **single-player** too (no dedicated server required):
+The mod also works in single-player.
 
-1. Install the Fabric client and Fabric API versions listed in the [build configuration](gradle.properties)
-2. Place the JAR in `.minecraft/mods/` folder
+1. Install the Fabric client and Fabric API versions listed in [gradle.properties](gradle.properties).
+2. Put the mod JAR and Fabric API in `.minecraft/mods/`
 3. Launch the game and enter a single-player world
-4. Config and commands are identical to the server setup
+4. Find `config/mcai/config.json` in the game directory
 5. You are the world owner with full admin permissions by default
-6. (Optional) Install [Mod Menu](https://modrinth.com/mod/modmenu) for your Minecraft version to edit the config in-game
+6. (Optional) Install [Mod Menu](https://modrinth.com/mod/modmenu) for your Minecraft version to edit the configuration in-game.
 
 > Tip: The behavior review system is auto-disabled in single-player (no need to review yourself).
 
@@ -181,18 +186,11 @@ AI knowledge search is done via online Wiki — no manual data import needed.
 
 ## Build
 
-```bash
-git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
-cd mcai_mod
-.\gradlew.bat build assembleDist
-# Output: build/dist/mcai-<MC_VERSION>-<MOD_VERSION>.jar & mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip
-```
-
-Requires JDK 25.
-
----
+With JDK 25, run `.\gradlew.bat build assembleDist` on Windows or `./gradlew build assembleDist` on Linux/macOS from the target branch's checkout. The build writes to `build/libs/`. The distribution task collects the mod JAR, sources JAR, language pack ZIP, and `SHA256SUMS.txt` in `build/dist/`.
 
 ## Download
+
+Check the Minecraft version in the release title or `v<MOD_VERSION>-mc<MC_VERSION>` tag before downloading the mod JAR.
 
 ### Stable (Recommended)
 
@@ -208,13 +206,7 @@ Download Pre-release versions from GitHub Releases (newer features, may have bug
 
 ### Nightly (Development)
 
-You can archive local development builds in `nightly-builds/`:
-
-```
-nightly-builds/<MC_VERSION>/<MOD_VERSION>/mcai-<MC_VERSION>-<MOD_VERSION>.jar
-```
-
-> ⚠️ Nightly builds may contain unfinished features and bugs. Only recommended for developers or users willing to report issues.
+[Build locally](#build) from the target branch. To archive a development build, run `.\gradlew.bat archiveNightly` or `./gradlew archiveNightly`. It copies the distribution files to `nightly-builds/<MC_VERSION>/<MOD_VERSION>/`, a local directory ignored by Git.
 
 ---
 

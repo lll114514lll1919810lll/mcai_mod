@@ -17,24 +17,28 @@
 |------|------|----------|
 | **稳定版**（推荐） | 经过充分测试，适合生产环境 | [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) |
 | **测试版** | 功能较新，可能存在 bug | GitHub Releases 中的 Pre-release |
-| **开发版** | 当前分支的构建 | 运行 `./gradlew build`，产物位于 `build/libs/` |
-
-> 请使用与游戏版本匹配的 JAR。
+| **开发版** | 目标分支的开发构建 | [本地构建](README.md#构建) |
 
 ### 步骤
-1. 下载 `mcai-<version>.jar` 放入 `mods/` 目录
+
+1. 将与游戏版本匹配的 `mcai-<MC_VERSION>-<MOD_VERSION>.jar` 放入 `mods/` 目录。
 2. 启动一次服务器，自动在 `config/mcai/config.json` 生成默认配置
 3. 编辑 `config/mcai/config.json`，填入你的 API Key
 4. 配置自动热重载生效（也可手动 `/aireload`）
+
+### 服务器语言资源包
+
+要为未安装 MCAI 的客户端提供翻译，将对应构建或 GitHub Release 中的 `mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip` 上传到可直接下载的地址，并将该地址填入 `server.properties` 的 `resource-pack`。需要强制加载时设置 `require-resource-pack=true`。配置校验值时，将 ZIP 的 SHA-1 填入 `resource-pack-sha1`。更新设置后重启服务端。
+
 ### 单人游戏
 
 模组同样支持**单人游戏**，无需专用服务端：
 
-1. 按 [构建配置](gradle.properties) 安装对应版本的 Fabric 客户端和 Fabric API
+1. 按 [gradle.properties](gradle.properties) 安装对应版本的 Fabric 客户端和 Fabric API。
 2. 将 JAR 放入 `.minecraft/mods/` 文件夹
 3. 启动游戏，进入单人存档
 4. 配置自动生成于 `config/mcai/config.json`（游戏根目录）
-5. 所有命令均可使用，你是 owner 拥有最高权限
+5. 世界所有者默认拥有管理员权限
 6. （可选）安装与游戏版本匹配的 [Mod Menu](https://modrinth.com/mod/modmenu)，可在游戏内直接修改配置
 
 > 注意：单机模式下行为审查系统自动关闭。`/aireview` 命令不可用。
@@ -57,6 +61,7 @@
 |------|------|
 | `!ai <消息>` 或 `/ai <消息>` | 与 AI 对话 |
 | `/aiscore` | 查看行为分和处罚规则 |
+| `/aicancel [id/all]` | 取消自己的待审批命令 |
 
 ### 管理员命令
 
@@ -65,7 +70,7 @@
 | `/aiaccept <id>` | 批准待审批指令 |
 | `/aireject <id>` | 拒绝待审批指令 |
 | `/aiquery` | 查看待审批列表（显示全局唯一 id） |
-| `/aireload` | 手动重载配置（文件修改后自动重载，此命令会清空状态） |
+| `/aireload` | 手动重载配置并刷新人格列表 |
 | `/airesetprompts` | 重置提示词文件为当前内置默认 |
 | `/aikb <关键词>` | 搜索知识库 |
 | `/aicontrol [chat/review] [on/off]` | 开关 AI 聊天/审查 |
@@ -77,12 +82,12 @@
 
 `/aipersona` 子命令：
 - `list` — 列出所有人格（可点击选择）
-- `set <id|序号>` — 切换人格
+- `set <序号>` — 切换人格
 - `current` — 查看当前人格
-- `view <id|序号>` — 查看人格内容
+- `view <序号>` — 查看人格内容
 - `reload` — 重新扫描 `config/mcai/personas/` 目录
 
-内置人格：`default`（默认）、村民、猪灵、末影龙、苦力怕。服主可在 `config/mcai/personas/` 添加自定义人格 JSON（必填字段 `id`/`name`/`content`，可选 `summary` 与 `translations` 多语言）。重复 ID 按文件名字母序优先，重复项跳过并告警。
+内置人格：`default`（默认）、村民、猪灵、末影龙、苦力怕。服主可在 `config/mcai/personas/` 添加自定义人格 JSON（必填字段 `id`/`name`/`content`，可选 `summary` 与 `translations` 多语言）。命令序号从 0 开始。重复 ID 按文件名字母序优先，重复项跳过并告警。
 
 ### 审查系统
 
@@ -118,9 +123,9 @@
 
 | 等级 | 条件 | 效果 |
 |------|------|------|
-| 扣分 | severity -10 | 扣分，无公屏 |
-| 黄牌 | severity -20 或 <= -30 | 公屏警告 |
-| 红牌 | severity -30 或 <= -60 | 广播 + 踢出（管理员审批） |
+| 扣分 | 未触发黄牌或红牌 | 仅扣分 |
+| 黄牌 | AI 建议警告，或行为分达到黄牌阈值（默认 −30） | 公屏警告 |
+| 红牌 | AI 建议踢出，或行为分达到红牌阈值（默认 −60） | 广播并提交踢出审批，超时自动通过 |
 
 ### 分数恢复
 - 每轮审查，在线非管理玩家恢复 **5 分**（可配置）
@@ -140,7 +145,7 @@
 ## 审批系统
 
 - 危险指令（op、ban、kick 等）需要管理员批准
-- AI 阻塞等待审批，3 分钟超时自动取消
+- 单条命令和命令链默认等待审批 10 分钟，超时自动取消。等待时间由 `approvalTimeoutMinutes` 控制。
 - 严格模式下仅白名单安全命令免审批
 - AI 直接在聊天文本中输出以 `/` 开头的命令会被自动拦截，不会执行。所有命令执行必须通过 AI 的 Tool 工具发起，确保走统一的审批流程
 

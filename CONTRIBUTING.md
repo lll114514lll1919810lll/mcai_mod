@@ -18,17 +18,8 @@
 - IDE（推荐 IntelliJ IDEA）
 
 ### 构建
-```bash
-# 克隆仓库
-git clone https://github.com/YOUR_USERNAME/mc.git
-cd mc
 
-# 构建并跑测试（需要 JDK 25）
-.\gradlew.bat build
-
-# 打包发布产物与 SHA256SUMS.txt（输出到 build/dist/）
-.\gradlew.bat assembleDist
-```
+安装 Git 和 JDK 25，在目标分支的工作区运行 `.\gradlew.bat build assembleDist`（Windows），或 `./gradlew build assembleDist`（Linux/macOS）。`build/libs/` 保存构建产物，`build/dist/` 保存分发文件及 `SHA256SUMS.txt`。需要本地归档时运行 Gradle 的 `archiveNightly` 任务。Git 忽略 `build/`、`nightly-builds/` 和旧的 `releases/`；公开版本由 [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) 分发。
 
 ### 项目结构
 ```
@@ -57,7 +48,7 @@ src/main/java/com/example/mcai/
 │   ├── AdminApprovalQueue.java - 踢出审批队列
 │   └── PlayerViolation.java  - 违规记录
 ├── kb/
-│   ├── SearchRouter.java     - 搜索路由器（Wiki 优先）
+│   ├── SearchRouter.java     - 在线 Wiki 搜索路由器
 │   └── WikiSearchProvider.java - Wiki 在线搜索
 └── client/
     ├── ModMenuIntegration.java - Mod Menu 集成

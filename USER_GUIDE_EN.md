@@ -17,27 +17,31 @@
 |---------|-------------|-----------------|
 | **Stable** (Recommended) | Thoroughly tested, suitable for production | [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) |
 | **Beta** | Newer features, may have bugs | Pre-release on GitHub Releases |
-| **Nightly** | Build from this branch | Run `./gradlew build` and look in `build/libs/` |
-
-> Use the JAR that matches the game version.
+| **Nightly** | Development build from the target branch | [Build locally](README_EN.md#build) |
 
 ### Steps
-1. Download `mcai-<version>.jar` and place in `mods/`
+
+1. Place `mcai-<MC_VERSION>-<MOD_VERSION>.jar` matching your Minecraft version in `mods/`.
 2. Start server once to auto-generate config
 3. Edit `config/mcai/config.json`, fill in your API Key
 4. Config auto-reloads (or run `/aireload` manually)
+
+### Server language resource pack
+
+To translate MCAI messages for clients without the mod, upload `mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip` from the matching build or GitHub Release to a direct download URL. Set `resource-pack` to that URL in `server.properties`. Set `require-resource-pack=true` to require the pack and `resource-pack-sha1` to the ZIP's SHA-1 when configuring a checksum. Restart the server after updating these settings.
+
 ### Single-Player
 
 The mod works in **single-player** too - no dedicated server needed:
 
-1. Install the Fabric client and Fabric API versions listed in the [build configuration](gradle.properties)
+1. Install the Fabric client and Fabric API versions listed in [gradle.properties](gradle.properties).
 2. Place the JAR in `.minecraft/mods/` folder
 3. Launch the game and enter a single-player world
 4. Config auto-generated at `config/mcai/config.json` (game root directory)
-5. All commands are available; you are the world owner with full permissions
+5. The world owner has admin permissions by default
 6. (Optional) Install [Mod Menu](https://modrinth.com/mod/modmenu) for your Minecraft version to edit the config in-game
 
-> Note: The behavior review system is auto-disabled in single-player, and `/aireview` no longer works.
+> Note: The behavior review system is auto-disabled in single-player, and `/aireview` is available on dedicated servers.
 
 ```json
 {
@@ -65,7 +69,7 @@ The mod works in **single-player** too - no dedicated server needed:
 | `/aiaccept <id>` | Approve pending command |
 | `/aireject <id>` | Reject pending command |
 | `/aiquery` | List pending approvals (shows unique ids) |
-| `/aireload` | Manually reload config (auto-reloads on file change) |
+| `/aireload` | Reload configuration and refresh personas |
 | `/airesetprompts` | Reset prompt files to current built-in defaults |
 | `/aikb <keyword>` | Search knowledge base |
 | `/aicontrol [chat/review] [on/off]` | Toggle AI chat/review |
@@ -77,9 +81,9 @@ The mod works in **single-player** too - no dedicated server needed:
 
 `/aipersona` subcommands:
 - `list` — list all personas (clickable to select)
-- `set <id|index>` — switch persona
+- `set <index>` — switch persona by its zero-based index
 - `current` — show current persona
-- `view <id|index>` — view persona content
+- `view <index>` — view persona content
 - `reload` — rescan `config/mcai/personas/` directory
 
 Built-in personas: `default`, villager, piglin, ender dragon, creeper. Admins can add custom persona JSON in `config/mcai/personas/` (required fields `id`/`name`/`content`; optional `summary` and `translations` for multi-language). Duplicate IDs keep the alphabetically-first file; later duplicates are skipped with a warning.
@@ -118,9 +122,9 @@ Built-in personas: `default`, villager, piglin, ender dragon, creeper. Admins ca
 
 | Tier | Condition | Effect |
 |------|----------|--------|
-| Score | severity -10 | Score only, no broadcast |
-| Yellow | severity -20 or <= -30 | Broadcast warning |
-| Red | severity -30 or <= -60 | Broadcast + kick (admin approval) |
+| Score | No warning or kick applies | Score deduction only |
+| Yellow | AI proposes a warning or score reaches the yellow-card threshold (default −30) | Broadcast warning |
+| Red | AI proposes a kick or score reaches the red-card threshold (default −60) | Broadcast and queue a kick for admin review. A pending kick is approved on timeout |
 
 ### Score Recovery
 - Online non-admin players recover **5 points** per review cycle
@@ -136,7 +140,7 @@ Built-in personas: `default`, villager, piglin, ender dragon, creeper. Admins ca
 ## Approval System
 
 - Dangerous commands (op, ban, kick etc.) require admin approval
-- AI blocks waiting for approval; 3-min timeout auto-cancels
+- Pending single commands and command chains expire after 10 minutes by default. `approvalTimeoutMinutes` sets the timeout.
 - Strict mode: only whitelisted safe commands skip approval
 - AI text output starting with `/` is automatically blocked and will not execute. All commands must go through the AI Tool system, ensuring the unified approval flow
 

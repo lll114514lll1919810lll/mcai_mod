@@ -521,7 +521,7 @@
     </tr>
     <tr>
       <td><span class="cmd">/aipersona set &lt;序号&gt;</span></td>
-      <td>切换到指定序号的人格（序号从 0 开始）</td>
+      <td>按列表序号切换人格，序号从 0 开始</td>
     </tr>
     <tr>
       <td><span class="cmd">/aipersona current</span></td>
@@ -606,11 +606,11 @@
 
 <div class="callout warn">
   <div class="callout-title">日志排查</div>
-  <p>开启调试日志（<code>/aidebug start</code>）后执行 <code>/aireload</code>，可以在日志中看到每个人格文件的加载详情，包括成功加载的 <code>id</code> 和名称、跳过的重复项、以及解析失败的具体原因。</p>
+  <p>执行 <code>/aipersona reload</code> 或 <code>/aireload</code> 后，可在服务器日志中查看扫描统计，以及重复 ID 和解析失败的警告。启用服务器的 DEBUG 日志级别可查看每个成功加载的人格 ID 和名称。</p>
 </div>
 
 <hr>
-<p style="color: var(--text-dim); font-size: 0.85em; text-align: center;">MCAI Persona Development Guide — v1.7.0-alpha.3</p>
+<p style="color: var(--text-dim); font-size: 0.85em; text-align: center;">MCAI 人格系统开发指南</p>
 
 </body>
 </html>

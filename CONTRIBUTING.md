@@ -23,8 +23,11 @@
 git clone https://github.com/YOUR_USERNAME/mc.git
 cd mc
 
-# 构建（需要 JDK 25）
+# 构建并跑测试（需要 JDK 25）
 .\gradlew.bat build
+
+# 打包发布产物与 SHA256SUMS.txt（输出到 build/dist/）
+.\gradlew.bat assembleDist
 ```
 
 ### 项目结构
@@ -71,9 +74,11 @@ src/main/java/com/example/mcai/
 
 ## 提交规范
 
-- 使用清晰的提交信息
-- 每个提交只做一件事
-- 测试你的更改
+- 采用 `<type>(<optional-scope>): <description>` 格式（Conventional Commits），允许的 `type`：`feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`build`、`ci`、`chore`、`release`
+- 推荐启用仓库内置的提交校验钩子：`git config core.hooksPath .githooks`
+- 每个提交聚焦单一主题，提交前确保 `.\gradlew.bat test` 通过
+- 若修改涉及用户可见文本，需同步更新 `zh_cn.json` 与 `en_us.json`；若涉及架构/命令/配置，需同步更新 `CODE_WIKI.md`
+- 跨分支同步仅使用 `git cherry-pick -x <sha>` 同步通用代码，勿带入 `gradle.properties` 等 branch-local 文件
 
 ## 问题反馈
 

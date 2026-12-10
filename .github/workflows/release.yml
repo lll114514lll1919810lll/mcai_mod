@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*-mc*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag against gradle.properties
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          MOD_VERSION=$(grep -E '^mod_version=' gradle.properties | cut -d'=' -f2- | tr -d '\r')
+          MC_VERSION=$(grep -E '^minecraft_version=' gradle.properties | cut -d'=' -f2- | tr -d '\r')
+          EXPECTED_TAG="v${MOD_VERSION}-mc${MC_VERSION}"
+          if [[ "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]]; then
+            echo "::error::Tag '${GITHUB_REF_NAME}' does not match gradle.properties expected '${EXPECTED_TAG}'"
+            exit 1
+          fi
+          if [[ "${MOD_VERSION}" =~ -(alpha|beta|rc)\.[1-9][0-9]*$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "make_latest=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "make_latest=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "mod_version=${MOD_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "mc_version=${MC_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Verify and Assemble Dist
+        run: ./gradlew check assembleDist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "MCAI v${{ steps.meta.outputs.mod_version }} (MC ${{ steps.meta.outputs.mc_version }})"
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
+          generate_release_notes: true
+          files: build/dist/*

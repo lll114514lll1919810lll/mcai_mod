@@ -1,15 +1,20 @@
 package com.example.mcai.behavior;
+import com.example.mcai.handler.AdminCommandAccess;
 import com.mojang.brigadier.Command;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.players.NameAndId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
+import java.util.concurrent.CompletableFuture;
 public class ReviewCommandRegistry {
     private static final Logger LOGGER = LoggerFactory.getLogger("MCAI-ReviewCmd");
     private final ChatReviewSystem chatReviewSystem;
@@ -18,17 +23,48 @@ public class ReviewCommandRegistry {
     public ReviewCommandRegistry(ChatReviewSystem crs, AdminApprovalQueue aq, ReviewEngine re) {
         this.chatReviewSystem = crs; this.approvalQueue = aq; this.reviewEngine = re;
     }
-    private SuggestionProvider<CommandSourceStack> approvalIds() {
-        return (ctx, builder) -> { for (int id : approvalQueue.getUnresolvedIds()) { var item = approvalQueue.getItem(id); if (item != null) builder.suggest(id, Component.translatable("mcai.review.suggest.item", item.targetPlayerName, item.reason)); else builder.suggest(id); } return builder.buildFuture(); };
+    private CompletableFuture<Suggestions> approvalIds(SuggestionsBuilder builder) {
+        for (int id : approvalQueue.getUnresolvedIds()) {
+            var item = approvalQueue.getItem(id);
+            if (item != null) builder.suggest(id, Component.translatable("mcai.review.suggest.item", item.targetPlayerName, item.reason));
+            else builder.suggest(id);
+        }
+        return builder.buildFuture();
     }
-    public LiteralArgumentBuilder<CommandSourceStack> createAiReviewCommand() {
-        return Commands.literal("aireview")
-                .requires(src -> { var p = src.getPlayer(); if (p == null) return true; if (src.getServer() == null) return false; return src.getServer().getPlayerList().isOp(new NameAndId(p.getGameProfile())); })
-                .then(Commands.literal("approve").then(Commands.argument("id", IntegerArgumentType.integer(1)).suggests(approvalIds()).executes(ctx -> { int id = IntegerArgumentType.getInteger(ctx, "id"); return handleApproval(ctx.getSource(), id, true); })))
-                .then(Commands.literal("reject").then(Commands.argument("id", IntegerArgumentType.integer(1)).suggests(approvalIds()).executes(ctx -> { int id = IntegerArgumentType.getInteger(ctx, "id"); return handleApproval(ctx.getSource(), id, false); })))
-                .then(Commands.literal("start").executes(ctx -> { chatReviewSystem.triggerManualReview(ctx.getSource().getPlayer()); ctx.getSource().sendSuccess(() -> Component.translatable("mcai.review.started"), false); return Command.SINGLE_SUCCESS; }))
-                .then(Commands.literal("last").executes(ctx -> showLastReview(ctx.getSource())).then(Commands.literal("reasoning").executes(ctx -> showLastReasoning(ctx.getSource()))))
-                .executes(ctx -> showHelp(ctx.getSource()));
+    public static LiteralArgumentBuilder<CommandSourceStack> createAiReviewCommand(Supplier<ChatReviewSystem> reviewSystem) {
+        var suggestions = AdminCommandAccess.adminSuggestions((server, ctx, builder) -> {
+            var review = reviewSystem.get();
+            return review == null ? Suggestions.empty() : review.getCommandRegistry().approvalIds(builder);
+        });
+        return AdminCommandAccess.literal("aireview")
+                .then(Commands.literal("approve").then(Commands.argument("id", IntegerArgument.integer(1))
+                        .suggests(suggestions).executes(withReview(reviewSystem, (registry, ctx) ->
+                                registry.handleApproval(ctx.getSource(), IntegerArgument.getInteger(ctx, "id"), true)))))
+                .then(Commands.literal("reject").then(Commands.argument("id", IntegerArgument.integer(1))
+                        .suggests(suggestions).executes(withReview(reviewSystem, (registry, ctx) ->
+                                registry.handleApproval(ctx.getSource(), IntegerArgument.getInteger(ctx, "id"), false)))))
+                .then(Commands.literal("start").executes(withReview(reviewSystem, (registry, ctx) -> {
+                    registry.chatReviewSystem.triggerManualReview(ctx.getSource().getPlayer());
+                    ctx.getSource().sendSuccess(() -> Component.translatable("mcai.review.started"), false);
+                    return Command.SINGLE_SUCCESS;
+                })))
+                .then(Commands.literal("last")
+                        .executes(withReview(reviewSystem, (registry, ctx) -> registry.showLastReview(ctx.getSource())))
+                        .then(Commands.literal("reasoning").executes(withReview(reviewSystem,
+                                (registry, ctx) -> registry.showLastReasoning(ctx.getSource())))))
+                .executes(withReview(reviewSystem, (registry, ctx) -> registry.showHelp(ctx.getSource())));
+    }
+
+    private static Command<CommandSourceStack> withReview(Supplier<ChatReviewSystem> reviewSystem,
+            ToIntBiFunction<ReviewCommandRegistry, CommandContext<CommandSourceStack>> command) {
+        return AdminCommandAccess.adminOnly(ctx -> {
+            var review = reviewSystem.get();
+            if (review == null) {
+                ctx.getSource().sendFailure(Component.translatable("mcai.cmd.control.review.unavailable"));
+                return 0;
+            }
+            return command.applyAsInt(review.getCommandRegistry(), ctx);
+        });
     }
     private int handleApproval(CommandSourceStack src, int id, boolean approve) {
         ServerPlayer admin = src.getPlayer(); if (admin == null) return 0;

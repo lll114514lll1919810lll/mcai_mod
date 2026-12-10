@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, codex/mc-26.4 ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, codex/mc-26.4 ]
 
 jobs:
   test:

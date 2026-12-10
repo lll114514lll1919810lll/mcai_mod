@@ -7,7 +7,7 @@
 ## 安装
 
 ### 前提条件
-- Minecraft **Fabric 服务端 26.3**
+- Minecraft、Fabric Loader 和 Fabric API 的版本见本分支的 [gradle.properties](gradle.properties)
 - JDK 25
 - 一个 **DeepSeek API Key**（[platform.deepseek.com](https://platform.deepseek.com)）
 
@@ -17,9 +17,9 @@
 |------|------|----------|
 | **稳定版**（推荐） | 经过充分测试，适合生产环境 | [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) |
 | **测试版** | 功能较新，可能存在 bug | GitHub Releases 中的 Pre-release |
-| **开发版** | 最新功能，未经充分测试 | 仓库 `nightly-builds/` 目录 |
+| **开发版** | 当前分支的构建 | 运行 `./gradlew build`，产物位于 `build/libs/` |
 
-> 开发版路径示例：`nightly-builds/26.3/1.7.1/mcai-26.3-1.7.1.jar`
+> 请使用与游戏版本匹配的 JAR。
 
 ### 步骤
 1. 下载 `mcai-<version>.jar` 放入 `mods/` 目录
@@ -30,12 +30,12 @@
 
 模组同样支持**单人游戏**，无需专用服务端：
 
-1. 安装 **Fabric 客户端**（与服务端同一版本 26.3）
+1. 按 [构建配置](gradle.properties) 安装对应版本的 Fabric 客户端和 Fabric API
 2. 将 JAR 放入 `.minecraft/mods/` 文件夹
 3. 启动游戏，进入单人存档
 4. 配置自动生成于 `config/mcai/config.json`（游戏根目录）
 5. 所有命令均可使用，你是 owner 拥有最高权限
-6. （可选）安装 [Mod Menu](https://modrinth.com/mod/modmenu) 可在游戏内直接修改配置
+6. （可选）安装与游戏版本匹配的 [Mod Menu](https://modrinth.com/mod/modmenu)，可在游戏内直接修改配置
 
 > 注意：单机模式下行为审查系统自动关闭。`/aireview` 命令不可用。
 

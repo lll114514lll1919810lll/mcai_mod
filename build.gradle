@@ -4,6 +4,8 @@ plugins {
 }
 
 def modVersion = providers.gradleProperty('mod_version').get()
+def minecraftVersion = providers.gradleProperty('minecraft_version').get()
+def minecraftDependency = providers.gradleProperty('minecraft_dependency').orElse(minecraftVersion).get()
 def versionNumber = /(?:0|[1-9][0-9]*)/
 def milestoneNumber = /[1-9][0-9]*/
 def releaseVersion = /${versionNumber}\.${versionNumber}\.${versionNumber}/
@@ -16,7 +18,7 @@ version = modVersion
 group = project.maven_group
 
 base {
-    archivesName = project.archives_base_name
+    archivesName = "mcai-${minecraftVersion}"
 }
 
 repositories {
@@ -26,10 +28,10 @@ repositories {
 }
 
 dependencies {
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-    compileOnly "com.terraformersmc:modmenu:20.0.1"
+    compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 
     // Test dependencies
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
@@ -53,11 +55,17 @@ test {
 }
 
 processResources {
-    inputs.property "version", project.version
+    def modMetadata = [
+        version: modVersion,
+        minecraft_dependency: minecraftDependency,
+        loader_version: project.loader_version,
+        fabric_version: project.fabric_version
+    ]
+    inputs.properties modMetadata
     filteringCharset "UTF-8"
 
     filesMatching("fabric.mod.json") {
-        expand "version": project.version
+        expand modMetadata
     }
 }
 

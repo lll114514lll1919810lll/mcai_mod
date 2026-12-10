@@ -15,7 +15,7 @@ MCAI is a Minecraft Fabric mod (Java 25, Mojang mappings) that plugs DeepSeek or
 |---|---|---|
 | `main` | 26.3 | Active development — all new features land here first |
 | `mc-26.2` | 26.1.2 | Maintenance line for the stable release — critical fixes only |
-| `codex/mc-26.4` | 26.4 snapshots | Compatibility work for the next Minecraft version |
+| `codex/mc-26.4` | See `minecraft_version` | Compatibility work for the 26.4 line |
 
 - Features go to `main` and are ported forward. Critical bugfixes are cherry-picked to `mc-26.2` and `codex/mc-26.4`.
 - Branch-local, never copy between branches: `gradle.properties`, dependency pins in `build.gradle` (`loom`, `fabric`, `modmenu`), the `minecraft` range in `fabric.mod.json`, and the API-dependent command-registration code (see [Version-specific APIs](#version-specific-apis)).
@@ -29,7 +29,7 @@ MCAI is a Minecraft Fabric mod (Java 25, Mojang mappings) that plugs DeepSeek or
 .\gradlew.bat runClient  # dev client
 ```
 
-- JDK 25 is mandatory (`java.toolchain.languageVersion = 25`); the Gradle 9.5.1 wrapper is committed.
+- JDK 25 is mandatory (`java.toolchain.languageVersion = 25`); use the committed Gradle wrapper for the current branch.
 - CI runs `./gradlew build`; make sure `.github/workflows/ci.yml` `branches:` lists the branch you push to.
 - The remaining test gap is integration coverage for `ChatHandler` (message flow, concurrency cap, history truncation).
 
@@ -86,7 +86,7 @@ Ordinary commits, reviews, merges, and rebuilds keep the current version — ide
 | Running a parsed command | `getCommands().getDispatcher().execute(cmd, src)` | `parseBox().parse(...)` + `Commands.performCommand(src, parsed, cmd)`; `getDispatcher()` is unavailable |
 | `/aireview` registration | after `SERVER_STARTED`, through the stored dispatcher | inside `CommandRegistrationCallback` when `selection == DEDICATED` |
 | Command source | `CommandSourceStack` constructor with explicit args | `server.createCommandSourceStack().with*()` |
-| Mod Menu | `modmenu:20.0.1` | `modmenu:22.0.0-alpha.7` |
+| Mod Menu pin | `build.gradle` | `modmenu_version` in `gradle.properties` |
 
 ## API gotchas
 

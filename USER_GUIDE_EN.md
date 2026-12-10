@@ -7,7 +7,7 @@
 ## Installation
 
 ### Requirements
-- Minecraft **Fabric server 26.3**
+- The Minecraft, Fabric Loader, and Fabric API versions in this branch's [gradle.properties](gradle.properties)
 - JDK 25
 - A **DeepSeek API Key** ([platform.deepseek.com](https://platform.deepseek.com))
 
@@ -17,9 +17,9 @@
 |---------|-------------|-----------------|
 | **Stable** (Recommended) | Thoroughly tested, suitable for production | [GitHub Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) |
 | **Beta** | Newer features, may have bugs | Pre-release on GitHub Releases |
-| **Nightly** | Latest features, not fully tested | `nightly-builds/` directory in repository |
+| **Nightly** | Build from this branch | Run `./gradlew build` and look in `build/libs/` |
 
-> Nightly path example: `nightly-builds/26.3/1.7.1/mcai-26.3-1.7.1.jar`
+> Use the JAR that matches the game version.
 
 ### Steps
 1. Download `mcai-<version>.jar` and place in `mods/`
@@ -30,12 +30,12 @@
 
 The mod works in **single-player** too - no dedicated server needed:
 
-1. Install **Fabric client** (same version 26.3 as the server)
+1. Install the Fabric client and Fabric API versions listed in the [build configuration](gradle.properties)
 2. Place the JAR in `.minecraft/mods/` folder
 3. Launch the game and enter a single-player world
 4. Config auto-generated at `config/mcai/config.json` (game root directory)
 5. All commands are available; you are the world owner with full permissions
-6. (Optional) Install [Mod Menu](https://modrinth.com/mod/modmenu) for in-game config editing
+6. (Optional) Install [Mod Menu](https://modrinth.com/mod/modmenu) for your Minecraft version to edit the config in-game
 
 > Note: The behavior review system is auto-disabled in single-player, and `/aireview` no longer works.
 

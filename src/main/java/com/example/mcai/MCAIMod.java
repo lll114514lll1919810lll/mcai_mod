@@ -15,9 +15,8 @@ import com.example.mcai.kb.SearchRouter;
 import com.example.mcai.kb.WikiSearchProvider;
 import com.example.mcai.behavior.PlayerBehaviorTracker;
 import com.example.mcai.behavior.ChatReviewSystem;
-
-import com.mojang.brigadier.CommandDispatcher;
-import net.minecraft.commands.CommandSourceStack;
+import com.example.mcai.behavior.ReviewCommandRegistry;
+import net.minecraft.commands.Commands;
 
 import java.nio.file.*;
 import java.util.concurrent.*;
@@ -42,7 +41,6 @@ public class MCAIMod implements ModInitializer {
     private volatile PlayerBehaviorTracker behaviorTracker;
     private volatile ChatReviewSystem chatReviewSystem;
     private volatile MinecraftServer server;
-    private CommandDispatcher<CommandSourceStack> commandDispatcher;
     private WatchService configWatcher;
     private ScheduledExecutorService watcherScheduler;
     private final AIDebugLogger debugLogger = new AIDebugLogger();
@@ -73,7 +71,6 @@ public class MCAIMod implements ModInitializer {
         behaviorTracker = new PlayerBehaviorTracker(config);
 
         CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> {
-            this.commandDispatcher = dispatcher;
             dispatcher.register(cmdReg.createAICommand());
             dispatcher.register(cmdReg.createWikiCommand());
             dispatcher.register(cmdReg.createQueryCommand());
@@ -88,6 +85,9 @@ public class MCAIMod implements ModInitializer {
             dispatcher.register(cmdReg.createScoreCommand());
             dispatcher.register(cmdReg.createTestCommand());
             dispatcher.register(cmdReg.createPersonaCommand());
+            if (selection == Commands.CommandSelection.DEDICATED) {
+                dispatcher.register(ReviewCommandRegistry.createAiReviewCommand(this::getChatReviewSystem));
+            }
         });
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, srv) ->
@@ -111,9 +111,6 @@ public class MCAIMod implements ModInitializer {
             LOGGER.debug("SearchRouter and ToolDispatcher reinitialized for new world");
             if (s.isDedicatedServer()) {
                 chatReviewSystem = new ChatReviewSystem(this, behaviorTracker);
-                if (commandDispatcher != null) {
-                    commandDispatcher.register(chatReviewSystem.getCommandRegistry().createAiReviewCommand());
-                }
                 if (config.isEnableAutoReview()) {
                     chatReviewSystem.start();
                     LOGGER.info("Auto behavior review enabled");

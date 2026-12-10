@@ -5,6 +5,8 @@ import com.example.mcai.config.ModConfig;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.ParseContext;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -14,6 +16,7 @@ import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Minecraft 命令执行门面（facade）。
@@ -27,6 +30,7 @@ import java.util.concurrent.TimeUnit;
  * </ul>
  */
 public class CommandExecutionService {
+    private static final String EXECUTION_FAILED_PREFIX = "Execution failed: ";
 
     private final MCAIMod mod;
     private final CommandApprovalManager approvals = new CommandApprovalManager();
@@ -198,6 +202,7 @@ public class CommandExecutionService {
         command = normalizeCommand(command);
         try {
             StringBuilder out = new StringBuilder();
+            AtomicBoolean executionFailed = new AtomicBoolean();
             // 26.3-pre-1: CommandSourceStack 构造函数签名变化（不再接受 textName/displayName），
             // 改用 createCommandSourceStack() + 链式 with* 方法
             var src = server.createCommandSourceStack()
@@ -208,7 +213,10 @@ public class CommandExecutionService {
                         public boolean alwaysAccepts() { return false; }
                         public boolean shouldInformAdmins() { return false; }
                     })
-                    .withPermission(LevelBasedPermissionSet.OWNER);
+                    .withPermission(LevelBasedPermissionSet.OWNER)
+                    .withCallback((success, value) -> {
+                        if (!success) executionFailed.set(true);
+                    });
             if (pos != null) {
                 src = src.withPosition(net.minecraft.world.phys.Vec3.atCenterOf(pos));
             }
@@ -218,13 +226,16 @@ public class CommandExecutionService {
             if (level != null) {
                 src = src.withLevel(level);
             }
-            server.getCommands().getDispatcher().execute(command, src);
+            var parsed = server.getCommands().parseBox().parse(command, ParseContext.of(src));
+            parsed.unpack();
+            Commands.performCommand(src, parsed, command);
             String result = out.toString().trim();
+            if (executionFailed.get()) return (EXECUTION_FAILED_PREFIX + result).stripTrailing();
             return result.isEmpty() ? "Command executed" : result;
         } catch (CommandSyntaxException e) {
             return "Syntax error: " + e.getMessage();
         } catch (Exception e) {
-            return "Execution failed: " + e.getMessage();
+            return EXECUTION_FAILED_PREFIX + e.getMessage();
         }
     }
 

@@ -26,19 +26,20 @@
 |---|---|
 | 项目名称 | MCAI（AI Assistant for Minecraft） |
 | Mod ID | `mcai` |
-| Minecraft 版本 | 26.3（正式版） |
+| Minecraft 目标版本 | `gradle.properties` 中的 `minecraft_version` |
 | Java 版本 | 25 |
-| 构建系统 | Gradle 9.5.1 + Fabric Loom 1.17.20 |
-| Fabric Loader | 0.19.5 |
-| Fabric API | 0.161.0+26.3 |
+| 构建系统 | Gradle Wrapper + Fabric Loom（见 `loom_version`） |
+| Fabric Loader | 见 `loader_version` |
+| Fabric API | 见 `fabric_version` |
 | 映射 | Mojang Mappings |
 | 许可证 | MIT |
 | 目标环境 | 专用服务器 + 客户端（`environment: *`） |
 
 **分支说明**：
-- `main` — 活跃开发分支，跟踪最新 Minecraft 版本（当前 26.3）
-- `mc-26.2` — 维护分支，对应 Minecraft 26.2 / 26.1.2 稳定线
-- 新功能统一进 `main`，关键修复可 cherry-pick 到 `mc-26.2`
+- `codex/mc-26.4` — 正式版兼容分支
+- `main` — 活跃开发分支
+- `mc-26.2` — 旧版维护分支
+- 新功能统一进 `main`，关键修复可移植到其余分支；各分支目标以各自的 `gradle.properties` 为准
 
 ### 1.2 核心功能
 
@@ -69,6 +70,7 @@ mc/
 │   │   ├── AiLifecycleGate.java      # AI 请求生命周期闸门（跨世界回调隔离）
 │   │   ├── ChatLog.java
 │   │   ├── CommandExecutionService.java  # 命令执行门面（对外 API 不变）
+│   │   ├── AdminCommandAccess.java      # 可序列化的管理员命令入口与服务端校验
 │   │   ├── CommandSafetyChecker.java     # 归一化 / 禁用列表 / 严格模式白名单（纯逻辑）
 │   │   ├── CommandApprovalManager.java   # 全局 ID / pending 映射 / 统一清理入口
 │   │   ├── CommandChainExecutor.java     # 单命令与命令链调度、结果汇总
@@ -245,7 +247,7 @@ CommandApprovalManager.registerCommand   CommandChainExecutor.runOnServerThread
 12. chatHandler = new ChatHandler(this, chatLog, animation, contextBuilder, cmdExec, toolDispatcher)
 13. cmdReg = new CommandRegistry(chatHandler, cmdExec)
 14. behaviorTracker = new PlayerBehaviorTracker(config)
-15. 注册所有 /ai* 命令（14 个命令注册项）
+15. 通过 CommandRegistrationCallback 注册 14 个 /ai* 命令；专用服务器额外注册 /aireview
 16. 注册 ServerPlayConnectionEvents.DISCONNECT
 17. 注册 ServerLifecycleEvents.SERVER_STARTED / SERVER_STOPPING
     （两者都会 advance() lifecycleGate 并 cancelInFlightRequests()）
@@ -589,6 +591,8 @@ var src = server.createCommandSourceStack()
         .withLevel(level);  // 可选
 ```
 
+26.4 的 `Commands` 不再公开 `getDispatcher()`。`executeAsOp()` 通过 `parseBox()` 和 `ParseContext.of(src)` 解析命令，先调用 `unpack()` 保留语法错误，再用 `Commands.performCommand()` 进入原版执行流程。自定义 `CommandSource` 收集反馈，结果回调让原版捕获的执行失败仍计入命令链失败数；请求者上下文、审批和调度入口不变。
+
 #### 3.3.3 ToolDispatcher.java
 
 **文件**: [ToolDispatcher.java](./src/main/java/com/example/mcai/handler/ToolDispatcher.java)
@@ -631,6 +635,8 @@ switch (tc.name) {
 **文件**: [CommandRegistry.java](./src/main/java/com/example/mcai/handler/CommandRegistry.java)
 
 **职责**：注册所有玩家可调用的 `/ai*` 子命令。约 570 行。
+
+26.4 命令树要求参数、权限声明和建议提供器可序列化。文本、索引和审批 ID 分别使用 `StringArgument`、`IntegerArgument` 和 `LongArgument`；动态建议用 `SuggestionProviders.serverOnly()`。`AdminCommandAccess` 用原版 `PermissionProviderCheck` 为管理员命令声明最低 1 级 OP 权限，执行时继续校验 OP 名单或控制台身份，`/aitest` 仍只允许 OP 玩家执行。
 
 **完整命令列表**：
 
@@ -982,7 +988,7 @@ if (now - last >= intervalMs) {
 
 **文件**: [ReviewCommandRegistry.java](./src/main/java/com/example/mcai/behavior/ReviewCommandRegistry.java)
 
-`/aireview` 命令注册器：
+`/aireview` 随专用服务器的命令树一同注册，执行和补全时才取得当前 `ChatReviewSystem`；审批 ID 使用 26.4 的 `IntegerArgument`，下界仍为 1：
 
 | 子命令 | 权限 | 说明 |
 |---|---|---|
@@ -1684,7 +1690,7 @@ MCAIMod (单例服务定位器)
   │       ├─ new ToolDispatcher(searchRouter, cmdExec, this)
   │       ├─ new ChatHandler(...)
   │       ├─ new CommandRegistry(chatHandler, cmdExec)
-  │       ├─ CommandRegistrationCallback → 注册 14 个 /ai* 命令
+  │       ├─ CommandRegistrationCallback → 注册 14 个 /ai* 命令，专用服额外注册 /aireview
   │       ├─ ServerPlayConnectionEvents.DISCONNECT → chatHandler.onPlayerDisconnect
   │       ├─ ServerLifecycleEvents.SERVER_STARTED → (待触发)
   │       ├─ ServerLifecycleEvents.SERVER_STOPPING → (待触发)
@@ -1701,7 +1707,6 @@ MCAIMod (单例服务定位器)
   │   ├─ chatHandler.setToolDispatcher(td)
   │   └─ 仅专用服务器:
   │       ├─ new ChatReviewSystem(this, behaviorTracker)
-  │       ├─ commandDispatcher.register(/aireview 命令)
   │       └─ config.isEnableAutoReview() → chatReviewSystem.start()
   │
   │  ┌─────────────────── 游戏运行中 ───────────────────┐
@@ -1749,10 +1754,10 @@ MCAIMod (单例服务定位器)
 | 要求 | 版本 |
 |---|---|
 | JDK | 25（必须，`java.toolchain.languageVersion = 25`） |
-| Gradle | 9.5.1（内置 wrapper） |
-| Fabric Loader | 0.19.5 |
-| Fabric API | 0.161.0+26.3 |
-| Minecraft | 26.3 |
+| Gradle | 使用仓库内置 Wrapper |
+| Fabric Loader | `loader_version` |
+| Fabric API | `fabric_version` |
+| Minecraft | `minecraft_version` |
 | 映射 | Mojang Mappings |
 
 ### 7.2 构建命令
@@ -1771,7 +1776,11 @@ MCAIMod (单例服务定位器)
 .\gradlew.bat runClient
 ```
 
-构建产物：`build/libs/mcai-26.3-<mod_version>.jar`
+构建产物：`build/libs/mcai-<minecraft_version>-<mod_version>.jar`
+
+`gradle.properties` 集中定义 Minecraft、Fabric Loader、Fabric API 和 Mod Menu 的版本。`minecraft_version` 用于解析游戏依赖和生成 JAR 名称；本分支的 `processResources` 默认也用它生成 `fabric.mod.json` 中的精确版本要求。构建快照时，若 Fabric Loader 使用不同的归一化版本号，可通过 `minecraft_dependency` 覆盖该要求。
+
+本分支的 Loom 和 Gradle Wrapper 已升级，以读取正式版中带 `-mojang` 后缀的 LWJGL 版本。
 
 `mod_version` 记录当前发布周期的语义版本。普通提交和重建沿用该版本，内部里程碑和公开发布按 [版本规则](AGENTS.md#versioning) 推进。Gradle 在配置阶段校验正式版、Alpha、Beta 及 Beta 后续内部构建的格式。
 
@@ -1779,9 +1788,9 @@ MCAIMod (单例服务定位器)
 
 | 依赖 | 版本 | scope | 说明 |
 |---|---|---|---|
-| Fabric Loader | 0.19.5 | implementation | Fabric Mod 加载器 |
-| Fabric API | 0.161.0+26.3 | implementation | 事件 API（聊天/生命周期/连接） |
-| Mod Menu | 20.0.1 | compileOnly | Mod 配置 GUI 入口 |
+| Fabric Loader | `loader_version` | implementation | Fabric Mod 加载器 |
+| Fabric API | `fabric_version` | implementation | 事件 API（聊天/生命周期/连接） |
+| Mod Menu | 构建配置中的版本 | compileOnly | Mod 配置 GUI 入口，客户端可选 |
 | Gson | (Maven Central latest) | transitive | JSON 解析（ToolDispatcher, ModConfig 等） |
 | slf4j | (Fabric API 传递) | transitive | 日志 |
 | Java HttpClient | JDK 25 内置 | - | OpenAIClient + WikiSearchProvider |
@@ -1789,8 +1798,8 @@ MCAIMod (单例服务定位器)
 ### 7.4 部署步骤
 
 ```bash
-# 1. 将 JAR 放入 mods/ 目录
-cp build/libs/mcai-26.3-1.7.2-alpha.2.jar minecraft_server/mods/
+# 1. 按 gradle.properties 设置 minecraft_version 和 mod_version，再将 JAR 放入 mods/
+cp "build/libs/mcai-${minecraft_version}-${mod_version}.jar" minecraft_server/mods/
 
 # 2. 首次启动后配置文件自动生成
 #    config/mcai/config.json       —— 主配置
@@ -1921,7 +1930,7 @@ config/mcai/
 
 所有用户可见字符串通过 `Component.translatable("mcai.xxx")` 引用，禁止硬编码文本。
 
-服务器端资源包：`mcai-lang-pack/` — 用于客户端未安装 Mod 时的翻译回退。
+服务器端资源包：`mcai-lang-pack/` — 用于客户端未安装 Mod 时的翻译回退。`pack.mcmeta` 使用 `min_format` / `max_format` 声明格式 75–104；当前正式版仍使用 104.0。
 
 ---
 
@@ -2155,12 +2164,15 @@ mcai.{模块}.{功能}[.{子功能}]
 
 ---
 
-## 附录 G：Mojang 26.3 API Gotchas 速查
+## 附录 G：Mojang API Gotchas 速查
 
 | 项目 | Mojang (26.2+) | 说明 |
 |---|---|---|
 | 包名 | `CommandSourceStack` | 不是 ServerCommandSource |
 | 命令源构造 | `server.createCommandSourceStack()` + 链式 `with*` | 26.3 起构造函数移除 textName/displayName，改用 `withSource()/withPermission()/withPosition()/withRotation()/withLevel()` |
+| 命令执行 | `parseBox().parse()` + `Commands.performCommand()` | 新版命令 API 不公开 `Commands.getDispatcher()` |
+| 命令参数 | `StringArgument` / `IntegerArgument` / `LongArgument` | 26.4 的建议命令树会拒绝原始 Brigadier 参数类型 |
+| 权限与补全 | `PermissionProviderCheck` / `SuggestionProviders.serverOnly()` | 26.4 的建议命令树会拒绝普通谓词和建议回调 |
 | 命令注册 | `Commands.literal()` | 不是 `CommandManager.literal()` |
 | 纯文本组件 | `Component.literal()` | 不是 `Text.literal()` |
 | 玩家 | `ServerPlayer` | 不是 ServerPlayerEntity |
@@ -2173,6 +2185,5 @@ mcai.{模块}.{功能}[.{子功能}]
 
 ---
 
-> **文档版本**: 2026-11-16 —— 同步代码到 `main` 分支 (1.7.2-alpha.2，本地开发构建，未发布)
 > **维护者**: MCAI 项目团队
-> **对应 Mod 版本**: 1.7.2-alpha.2 / Minecraft 26.3
+> **当前构建版本**：见 `gradle.properties` 中的 `mod_version` 和 `minecraft_version`。

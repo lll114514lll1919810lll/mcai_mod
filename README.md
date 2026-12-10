@@ -5,7 +5,6 @@
 # MCAI - Minecraft AI 助手
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Fabric](https://img.shields.io/badge/Fabric-26.3--pre--1-blue.svg)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://www.oracle.com/java/technologies/downloads/)
 
 </div>
@@ -60,12 +59,12 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 ## 安装
 
 ### 你需要准备
-- Minecraft **Fabric 服务端 26.2**
+- Minecraft、Fabric Loader 和 Fabric API 的版本见本分支的 [gradle.properties](gradle.properties)
 - [Java](https://www.oracle.com/java/technologies/downloads/) 25
 - 一个 [DeepSeek API Key](https://platform.deepseek.com)
 
 ### 安装步骤
-1. 从 [Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) 下载最新版 JAR
+1. 在目标分支运行 `./gradlew build`，从 `build/libs/` 取与游戏版本匹配的 JAR（不含 `-sources`）
 2. 放入 `mods/` 文件夹
 3. 启动服务端，自动生成配置
 4. 编辑 `config/mcai/config.json`，填入 API Key
@@ -75,7 +74,7 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 
 如果玩家客户端**未安装 MCAI mod**，AI 相关的翻译文本将无法显示。我们提供了专用语言资源包：
 
-1. 从 [Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases) 下载 `mcai-lang-pack.zip`
+1. 将此分支 `mcai-lang-pack/` 内的 `pack.mcmeta` 和 `assets/` 压缩成 `mcai-lang-pack.zip`
 2. 放入 `.minecraft/resourcepacks/` 文件夹
 3. 在游戏中启用该资源包
 
@@ -93,12 +92,12 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 
 模组同样支持**单人游戏**（无需专用服务端）：
 
-1. 安装 **Fabric 客户端**（与服务端同一版本 26.3）
+1. 按 [构建配置](gradle.properties) 安装对应版本的 Fabric 客户端和 Fabric API
 2. 将 JAR 放入 `.minecraft/mods/` 文件夹
 3. 启动游戏，进入单人世界
 4. 配置文件和命令与服务端完全一致
 5. 你是世界 owner，默认拥有所有管理权限
-6. （可选）安装 [Mod Menu](https://modrinth.com/mod/modmenu) 可在游戏内直接修改配置
+6. （可选）安装与游戏版本匹配的 [Mod Menu](https://modrinth.com/mod/modmenu)，可在游戏内直接修改配置
 
 > 提示：单人模式下行为审查系统自动关闭（单人无需审查）。
 
@@ -232,13 +231,11 @@ cd mcai_mod
 
 ### 开发版（Nightly）
 
-从仓库的 `nightly-builds/` 目录下载最新开发构建（未经充分测试，仅供尝鲜）：
+开发构建可在本地归档到 `nightly-builds/`：
 
 ```
 nightly-builds/<MC_VERSION>/<MOD_VERSION>/mcai-<MC_VERSION>-<MOD_VERSION>.jar
 ```
-
-示例：`nightly-builds/26.3/1.7.1/mcai-26.3-1.7.1.jar`
 
 > ⚠️ 开发版可能包含未完成的功能和 bug，仅建议开发者或愿意反馈问题的用户使用。
 

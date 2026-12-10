@@ -1,7 +1,6 @@
 ﻿# MCAI - Minecraft AI Assistant
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Fabric](https://img.shields.io/badge/Fabric-26.3--pre--1-blue.svg)](https://fabricmc.net/)
 [![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://www.oracle.com/java/technologies/downloads/)
 
 > [中文版本](README.md)
@@ -56,12 +55,12 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 ## Installation
 
 ### Requirements
-- Minecraft **Fabric server 26.2**
+- The Minecraft, Fabric Loader, and Fabric API versions in this branch's [gradle.properties](gradle.properties)
 - [Java](https://www.oracle.com/java/technologies/downloads/) 25
 - A [DeepSeek API Key](https://platform.deepseek.com) (or any OpenAI-compatible API)
 
 ### Steps
-1. Download the latest JAR from [Releases](https://github.com/lll114514lll1919810lll/mcai_mod/releases)
+1. Run `./gradlew build` on the target branch and take the JAR matching your game from `build/libs/` (without `-sources`)
 2. Place it in `mods/` folder
 3. Start the server to auto-generate config
 4. Edit `config/mcai/config.json`, fill in your API Key
@@ -70,12 +69,12 @@ MCAI is a Fabric mod that lets AI manage your Minecraft server. This entire proj
 
 The mod works in **single-player** too (no dedicated server required):
 
-1. Install **Fabric client** (same version 26.3 as the server)
+1. Install the Fabric client and Fabric API versions listed in the [build configuration](gradle.properties)
 2. Place the JAR in `.minecraft/mods/` folder
 3. Launch the game and enter a single-player world
 4. Config and commands are identical to the server setup
 5. You are the world owner with full admin permissions by default
-6. (Optional) Install [Mod Menu](https://modrinth.com/mod/modmenu) for in-game config editing
+6. (Optional) Install [Mod Menu](https://modrinth.com/mod/modmenu) for your Minecraft version to edit the config in-game
 
 > Tip: The behavior review system is auto-disabled in single-player (no need to review yourself).
 
@@ -209,13 +208,11 @@ Download Pre-release versions from GitHub Releases (newer features, may have bug
 
 ### Nightly (Development)
 
-Download the latest development builds from the `nightly-builds/` directory in the repository (not fully tested, for early adopters):
+You can archive local development builds in `nightly-builds/`:
 
 ```
 nightly-builds/<MC_VERSION>/<MOD_VERSION>/mcai-<MC_VERSION>-<MOD_VERSION>.jar
 ```
-
-Example: `nightly-builds/26.3/1.7.1/mcai-26.3-1.7.1.jar`
 
 > ⚠️ Nightly builds may contain unfinished features and bugs. Only recommended for developers or users willing to report issues.
 

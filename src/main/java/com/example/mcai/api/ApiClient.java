@@ -13,10 +13,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.concurrent.Flow;
-import java.util.concurrent.SubmissionPublisher;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * HTTP 传输层，负责发送 API 请求和解析响应。
@@ -97,7 +97,7 @@ public class ApiClient {
         HttpRequest request = buildRequest(streamBodyJson);
 
         // 使用 BodyHandlers.ofLines() 处理流式响应
-        HttpResponse<java.util.stream.Stream<String>> response;
+        HttpResponse<Stream<String>> response;
         try {
             response = httpClient.send(request, HttpResponse.BodyHandlers.ofLines());
         } catch (Exception e) {
@@ -105,25 +105,32 @@ public class ApiClient {
             return ApiResult.err(e.getMessage());
         }
 
-        if (response.statusCode() != 200) {
-            // 流式请求错误时，读取完整响应体
-            String errorBody = response.body().reduce("", (a, b) -> a + b);
-            return parseErrorResponseString(response.statusCode(), errorBody);
-        }
+        try (Stream<String> lines = response.body()) {
+            if (response.statusCode() != 200) {
+                // 流式请求错误时，读取完整响应体
+                String errorBody = lines.collect(Collectors.joining("\n"));
+                return parseErrorResponseString(response.statusCode(), errorBody);
+            }
 
-        return parseStreamResponse(response.body());
+            return parseStreamResponse(lines);
+        }
+    }
+
+    /** 按 index 聚合流式分片中的单个 tool call。 */
+    private static final class ToolCallAccumulator {
+        String id;
+        final StringBuilder name = new StringBuilder();
+        final StringBuilder arguments = new StringBuilder();
     }
 
     /**
      * 解析 SSE 流式响应
      * 格式: data: {"choices":[{"delta":{"content":"..."}}]}
      */
-    private ApiResult<JsonObject> parseStreamResponse(java.util.stream.Stream<String> lines) {
+    static ApiResult<JsonObject> parseStreamResponse(Stream<String> lines) {
         StringBuilder contentBuilder = new StringBuilder();
-        String reasoningContent = null;
-        String toolCallId = null;
-        String toolCallName = null;
-        StringBuilder toolCallArgs = new StringBuilder();
+        StringBuilder reasoningBuilder = new StringBuilder();
+        Map<Integer, ToolCallAccumulator> toolCallMap = new TreeMap<>();
 
         try {
             for (String line : (Iterable<String>) lines::iterator) {
@@ -140,12 +147,14 @@ public class ApiClient {
                     LOGGER.debug("Failed to parse SSE chunk: {}", jsonStr);
                     continue;
                 }
+                if (chunk == null) continue;
 
                 JsonArray choices = chunk.getAsJsonArray("choices");
-                if (choices == null || choices.isEmpty()) continue;
+                if (choices == null || choices.isEmpty() || !choices.get(0).isJsonObject()) continue;
 
                 JsonObject choice = choices.get(0).getAsJsonObject();
-                JsonObject delta = choice.getAsJsonObject("delta");
+                JsonObject delta = choice.has("delta") && choice.get("delta").isJsonObject()
+                        ? choice.getAsJsonObject("delta") : null;
                 if (delta == null) continue;
 
                 // 处理 content
@@ -155,25 +164,36 @@ public class ApiClient {
 
                 // 处理 reasoning_content（思考模式）
                 if (delta.has("reasoning_content") && !delta.get("reasoning_content").isJsonNull()) {
-                    if (reasoningContent == null) reasoningContent = "";
-                    reasoningContent += delta.get("reasoning_content").getAsString();
+                    reasoningBuilder.append(delta.get("reasoning_content").getAsString());
                 }
 
-                // 处理 tool_calls
-                if (delta.has("tool_calls") && !delta.get("tool_calls").isJsonNull()) {
+                // 处理 tool_calls（按 index 分桶聚合多工具分片）
+                if (delta.has("tool_calls") && !delta.get("tool_calls").isJsonNull()
+                        && delta.get("tool_calls").isJsonArray()) {
                     JsonArray toolCalls = delta.getAsJsonArray("tool_calls");
                     for (var tcEl : toolCalls) {
+                        if (!tcEl.isJsonObject()) continue;
                         JsonObject tc = tcEl.getAsJsonObject();
+                        int index = (tc.has("index") && !tc.get("index").isJsonNull())
+                                ? tc.get("index").getAsInt() : 0;
+                        ToolCallAccumulator acc = toolCallMap.computeIfAbsent(index, k -> new ToolCallAccumulator());
+
                         if (tc.has("id") && !tc.get("id").isJsonNull()) {
-                            toolCallId = tc.get("id").getAsString();
+                            String id = tc.get("id").getAsString();
+                            if (!id.isEmpty()) {
+                                acc.id = id;
+                            }
                         }
-                        if (tc.has("function")) {
+                        if (tc.has("function") && tc.get("function").isJsonObject()) {
                             JsonObject fn = tc.getAsJsonObject("function");
                             if (fn.has("name") && !fn.get("name").isJsonNull()) {
-                                toolCallName = fn.get("name").getAsString();
+                                String namePart = fn.get("name").getAsString();
+                                if (!namePart.isEmpty() && !namePart.equals(acc.name.toString())) {
+                                    acc.name.append(namePart);
+                                }
                             }
                             if (fn.has("arguments") && !fn.get("arguments").isJsonNull()) {
-                                toolCallArgs.append(fn.get("arguments").getAsString());
+                                acc.arguments.append(fn.get("arguments").getAsString());
                             }
                         }
                     }
@@ -192,27 +212,33 @@ public class ApiClient {
             message.addProperty("content", contentBuilder.toString());
         }
 
-        if (reasoningContent != null && !reasoningContent.isEmpty()) {
+        String reasoningContent = reasoningBuilder.length() > 0 ? reasoningBuilder.toString() : null;
+        if (reasoningContent != null) {
             message.addProperty("reasoning_content", reasoningContent);
         }
 
-        // 如果有 tool_calls，构建完整的 tool_calls 数组
-        if (toolCallId != null && toolCallName != null) {
+        // 如果有 tool_calls，按 index 顺序构建完整的 tool_calls 数组
+        if (!toolCallMap.isEmpty()) {
             JsonArray toolCallsArray = new JsonArray();
-            JsonObject tcObj = new JsonObject();
-            tcObj.addProperty("id", toolCallId);
-            tcObj.addProperty("type", "function");
-            JsonObject fnObj = new JsonObject();
-            fnObj.addProperty("name", toolCallName);
-            fnObj.addProperty("arguments", toolCallArgs.toString());
-            tcObj.add("function", fnObj);
-            toolCallsArray.add(tcObj);
-            message.add("tool_calls", toolCallsArray);
+            for (ToolCallAccumulator acc : toolCallMap.values()) {
+                if (acc.id == null || acc.id.isEmpty() || acc.name.length() == 0) continue;
+                JsonObject tcObj = new JsonObject();
+                tcObj.addProperty("id", acc.id);
+                tcObj.addProperty("type", "function");
+                JsonObject fnObj = new JsonObject();
+                fnObj.addProperty("name", acc.name.toString());
+                fnObj.addProperty("arguments", acc.arguments.toString());
+                tcObj.add("function", fnObj);
+                toolCallsArray.add(tcObj);
+            }
+            if (!toolCallsArray.isEmpty()) {
+                message.add("tool_calls", toolCallsArray);
+            }
         }
 
         // 思考模型有时只返回 reasoning_content 而无 content，将推理内容作为回复
         if (!message.has("content") && !message.has("tool_calls")) {
-            if (reasoningContent != null && !reasoningContent.isEmpty()) {
+            if (reasoningContent != null) {
                 message.addProperty("content", reasoningContent);
             } else {
                 return ApiResult.err("empty stream response");
@@ -249,18 +275,22 @@ public class ApiClient {
     /**
      * 解析错误响应（通用）
      */
-    private ApiResult<JsonObject> parseErrorResponseString(int statusCode, String body) {
+    static ApiResult<JsonObject> parseErrorResponseString(int statusCode, String body) {
+        String safeBody = body != null ? body : "";
         try {
-            JsonObject err = GSON.fromJson(body, JsonObject.class);
-            if (err.has("error")) {
-                String msg = err.getAsJsonObject("error").get("message").getAsString();
-                LOGGER.error("API error {}: {}", statusCode, msg);
-                return ApiResult.err(msg);
+            JsonObject err = GSON.fromJson(safeBody, JsonObject.class);
+            if (err != null && err.has("error") && err.get("error").isJsonObject()) {
+                JsonObject errObj = err.getAsJsonObject("error");
+                if (errObj.has("message") && !errObj.get("message").isJsonNull()) {
+                    String msg = errObj.get("message").getAsString();
+                    LOGGER.error("API error {}: {}", statusCode, msg);
+                    return ApiResult.err(msg);
+                }
             }
         } catch (Exception ignored) {
         }
         LOGGER.error("API error {} (no JSON error): {}", statusCode,
-                body.length() > 200 ? body.substring(0, 200) + "..." : body);
+                safeBody.length() > 200 ? safeBody.substring(0, 200) + "..." : safeBody);
         return ApiResult.err("HTTP " + statusCode);
     }
 

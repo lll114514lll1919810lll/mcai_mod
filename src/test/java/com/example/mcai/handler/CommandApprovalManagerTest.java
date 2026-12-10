@@ -306,6 +306,70 @@ class CommandApprovalManagerTest {
     }
 
     @Test
+    @Timeout(20)
+    void runningChain_canBeInterruptedByResolveAndCleanupPlayerAfterApproval() throws Exception {
+        UUID pid = UUID.randomUUID();
+        var chain1 = newChain(pid);
+        var chain2 = newChain(pid);
+
+        assertSame(chain1, mgr.startChainExecution(chain1.id));
+        assertSame(chain2, mgr.startChainExecution(chain2.id));
+        assertEquals(0, mgr.totalPendingCount(), "已批准开始执行的链不应出现在待审批队列中");
+        assertTrue(mgr.isRunningChain(chain1.id));
+        assertSame(chain1, mgr.getRunningChain(chain1.id));
+
+        AtomicBoolean interrupted1 = new AtomicBoolean(false);
+        AtomicBoolean interrupted2 = new AtomicBoolean(false);
+        CountDownLatch started = new CountDownLatch(2);
+
+        Thread t1 = startSleepingChainThread(chain1, started, interrupted1);
+        Thread t2 = startSleepingChainThread(chain2, started, interrupted2);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+
+        assertTrue(mgr.resolve(chain1.id, "player cancelled"));
+        t1.join(5000);
+        assertTrue(interrupted1.get(), "执行中的命令链仍应能被 resolve() 中断");
+        assertFalse(mgr.isRunningChain(chain1.id));
+
+        assertEquals(1, mgr.cleanupPlayer(pid), "玩家断线应中断其所有仍在执行中的命令链");
+        t2.join(5000);
+        assertTrue(interrupted2.get());
+        assertFalse(mgr.isRunningChain(chain2.id));
+    }
+
+    @Test
+    void finishChainExecution_clearsRunningState() {
+        UUID pid = UUID.randomUUID();
+        var chain = newChain(pid);
+        assertNotNull(mgr.startChainExecution(chain.id));
+        assertTrue(mgr.isRunningChain(chain.id));
+
+        mgr.finishChainExecution(chain.id);
+        assertFalse(mgr.isRunningChain(chain.id));
+        assertNull(mgr.getRunningChain(chain.id));
+        assertEquals(0, mgr.cleanupPlayer(pid));
+    }
+
+    private static Thread startSleepingChainThread(CommandExecutionService.PendingChain chain,
+                                                 CountDownLatch started,
+                                                 AtomicBoolean interrupted) {
+        Thread t = new Thread(() -> {
+            started.countDown();
+            try {
+                Thread.sleep(10_000);
+            } catch (InterruptedException e) {
+                interrupted.set(true);
+                Thread.currentThread().interrupt();
+            }
+        });
+        t.setDaemon(true);
+        chain.executionThread = t;
+        chain.executing = true;
+        t.start();
+        return t;
+    }
+
+    @Test
     void interruptChain_isNoopWhenNotExecuting() {
         UUID pid = UUID.randomUUID();
         var chain = newChain(pid);

@@ -72,36 +72,54 @@ public class CommandChainExecutor {
      */
     public void executeApprovedChain(CommandExecutionService.PendingChain chain,
                                      ServerPlayer requester, MinecraftServer server) {
-        chain.executing = true;
-        Thread execThread = new Thread(() -> {
-            chain.executionThread = Thread.currentThread();
-            StringBuilder summary = new StringBuilder();
-            summary.append("命令链 #").append(chain.id).append(" 执行完毕 (").append(chain.commands.size()).append(" 条):\n");
-            int success = 0, failed = 0;
+        executeApprovedChain(chain, requester, server, null);
+    }
 
-            for (int i = 0; i < chain.commands.size(); i++) {
-                if (Thread.currentThread().isInterrupted()) {
-                    summary.append("  [执行被中断]\n");
-                    break;
-                }
-                if (i > 0 && chain.intervalSeconds > 0) {
-                    try {
-                        Thread.sleep(chain.intervalSeconds * 1000L);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
+    /**
+     * 在独立线程上执行已获批准的命令链，并在结束时触发 {@code onComplete} 清理回调。
+     */
+    public void executeApprovedChain(CommandExecutionService.PendingChain chain,
+                                     ServerPlayer requester, MinecraftServer server,
+                                     Runnable onComplete) {
+        Thread execThread = new Thread(() -> {
+            try {
+                StringBuilder summary = new StringBuilder();
+                summary.append("命令链 #").append(chain.id).append(" 执行完毕 (").append(chain.commands.size()).append(" 条):\n");
+                int success = 0, failed = 0;
+
+                for (int i = 0; i < chain.commands.size(); i++) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        summary.append("  [执行被中断]\n");
                         break;
                     }
+                    if (i > 0 && chain.intervalSeconds > 0) {
+                        try {
+                            Thread.sleep(chain.intervalSeconds * 1000L);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            summary.append("  [执行被中断]\n");
+                            break;
+                        }
+                    }
+                    String cmd = chain.commands.get(i);
+                    String result = runOnServerThread(cmd, requester, chain.requesterName, server);
+                    appendResult(summary, i, cmd, result);
+                    if (isFailure(result)) failed++; else success++;
                 }
-                String cmd = chain.commands.get(i);
-                String result = runOnServerThread(cmd, requester, chain.requesterName, server);
-                appendResult(summary, i, cmd, result);
-                if (isFailure(result)) failed++; else success++;
-            }
 
-            summary.append("成功: ").append(success).append(" 失败: ").append(failed);
-            CommandApprovalManager.completeQuietly(chain.future, summary.toString());
+                summary.append("成功: ").append(success).append(" 失败: ").append(failed);
+                CommandApprovalManager.completeQuietly(chain.future, summary.toString());
+            } finally {
+                chain.executing = false;
+                chain.executionThread = null;
+                if (onComplete != null) {
+                    onComplete.run();
+                }
+            }
         }, "MCAI-Chain-" + chain.id);
         execThread.setDaemon(true);
+        chain.executionThread = execThread;
+        chain.executing = true;
         execThread.start();
     }
 

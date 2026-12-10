@@ -511,7 +511,6 @@ public class ModConfig {
     /** 获取 AI 聊天提示词。优先加载外部文件，未配置时根据 promptLanguage 使用内置默认。 */
     public String getSystemPrompt() {
         if (cachedSystemPrompt != null) return cachedSystemPrompt;
-        String lang = "zh_cn".equals(promptLanguage) ? promptLanguage : "en_us";
         String def = "en_us".equals(promptLanguage) ? defaultSystemPromptEn : defaultSystemPrompt;
         cachedSystemPrompt = PromptLoader.load(
                 systemPromptPath.isEmpty() ? "system_prompt.txt" : systemPromptPath,

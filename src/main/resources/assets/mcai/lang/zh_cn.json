@@ -68,7 +68,6 @@
   "mcai.cmd.exec.broadcast_direct": "§7[AI] §f%s §7→ §e/%s§7(%s)",
   "mcai.cmd.exec.broadcast_approval_request": "§e[AI] §f%s §7请求执行: §e/%s §7(待审批)",
   "mcai.cmd.exec.cancel_hint": "§7点击此处撤销审批请求 §8[/%s] §7(或输入 §8/aicancel %s§7)",
-  "mcai.cmd.exec.broadcast_approval_instructions": " §a/aiaccept %s §7批准  §c/aireject %s §7拒绝  §7(3分钟超时自动取消)",
   "mcai.cmd.exec.chain_approved": "§a[AI] 已批准命令链 §e#%s §a(%d条命令)",
   "mcai.cmd.exec.chain_rejected": "§c[AI] 已拒绝命令链 §e#%s",
   "mcai.cmd.exec.server_not_ready": "§c服务器未就绪",
@@ -168,7 +167,7 @@
   "mcai.review.reject.invalid": "§c[审批] 无效或已处理的审批 #%d",
   "mcai.review.kick_broadcast": "§c[MCAI] §4玩家 %s 触发红牌: %s",
   "mcai.review.yellow_broadcast": "§c[MCAI] §e⚠ 玩家 %s 黄牌警告: %s",
-  "mcai.review.admin_notify": "§c[MCAI] §4%s §c行为分 %d 触发红牌踢出 (ID=%d)\n§7使用 §e/aireview approve %d §7批准 或 §c/aireview reject %d §7拒绝\n§7(10分钟无响应自动批准)",
+  "mcai.review.admin_notify": "§c[MCAI] §4%s §c行为分 %d 触发红牌踢出 (ID=%d)\n§7使用 §e/aireview approve %d §7批准 或 §c/aireview reject %d §7拒绝\n§7(%d分钟无响应自动批准)",
 
   "mcai.config.title": "MCAI 设置",
   "mcai.config.save": "§a保存并关闭",

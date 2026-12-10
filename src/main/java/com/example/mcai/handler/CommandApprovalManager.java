@@ -31,7 +31,9 @@ public class CommandApprovalManager {
 
     private final ConcurrentMap<Long, CommandExecutionService.PendingCommand> pendingById = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, CommandExecutionService.PendingChain> pendingChains = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Long, CommandExecutionService.PendingChain> runningChains = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Set<Long>> pendingByPlayer = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Set<Long>> runningByPlayer = new ConcurrentHashMap<>();
 
     /** 分配下一个全局唯一 ID（单调递增，不会因审批/删除而漂移）。 */
     public long nextId() {
@@ -64,6 +66,7 @@ public class CommandApprovalManager {
     }
 
     private void index(UUID playerId, long id) {
+        if (playerId == null) return;
         pendingByPlayer.computeIfAbsent(playerId, k -> ConcurrentHashMap.newKeySet()).add(id);
     }
 
@@ -75,6 +78,14 @@ public class CommandApprovalManager {
         if (set.isEmpty()) pendingByPlayer.remove(playerId, set);
     }
 
+    private void deindexRunning(UUID playerId, long id) {
+        if (playerId == null) return;
+        Set<Long> set = runningByPlayer.get(playerId);
+        if (set == null) return;
+        set.remove(id);
+        if (set.isEmpty()) runningByPlayer.remove(playerId, set);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 查询
     // ═══════════════════════════════════════════════════════════════
@@ -82,6 +93,10 @@ public class CommandApprovalManager {
     public CommandExecutionService.PendingCommand getCommand(long id) { return pendingById.get(id); }
 
     public CommandExecutionService.PendingChain getChain(long id) { return pendingChains.get(id); }
+
+    public CommandExecutionService.PendingChain getRunningChain(long id) { return runningChains.get(id); }
+
+    public boolean isRunningChain(long id) { return runningChains.containsKey(id); }
 
     public boolean isPending(long id) { return pendingById.containsKey(id) || pendingChains.containsKey(id); }
 
@@ -127,6 +142,28 @@ public class CommandApprovalManager {
         return list;
     }
 
+    /**
+     * 将已批准的命令链从待审批状态转入执行中跟踪集合，使其在执行期间仍可被取消或断线中断。
+     */
+    public CommandExecutionService.PendingChain startChainExecution(long id) {
+        CommandExecutionService.PendingChain chain = removeChain(id);
+        if (chain != null) {
+            runningChains.put(id, chain);
+            if (chain.requesterId != null) {
+                runningByPlayer.computeIfAbsent(chain.requesterId, k -> ConcurrentHashMap.newKeySet()).add(id);
+            }
+        }
+        return chain;
+    }
+
+    /** 命令链执行完成后从执行中跟踪集合移除。 */
+    public void finishChainExecution(long id) {
+        CommandExecutionService.PendingChain chain = runningChains.remove(id);
+        if (chain != null) {
+            deindexRunning(chain.requesterId, id);
+        }
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // 清理（唯一入口）
     // ═══════════════════════════════════════════════════════════════
@@ -135,7 +172,7 @@ public class CommandApprovalManager {
      * 统一清理入口：移除 ID、移除玩家索引、完成 future，命令链额外中断执行线程。
      * 超时 / 拒绝 / 断连 / 取消一律走此方法，避免状态残留。
      *
-     * @return true 表示确实清理掉了一个待审批项
+     * @return true 表示确实清理掉了一个待审批或执行中的条目
      */
     public boolean resolve(long id, String result) {
         CommandExecutionService.PendingCommand cmd = removeCommand(id);
@@ -147,6 +184,13 @@ public class CommandApprovalManager {
         if (chain != null) {
             interruptChain(chain);
             completeQuietly(chain.future, result);
+            return true;
+        }
+        CommandExecutionService.PendingChain running = runningChains.remove(id);
+        if (running != null) {
+            deindexRunning(running.requesterId, id);
+            interruptChain(running);
+            completeQuietly(running.future, result);
             return true;
         }
         return false;
@@ -181,31 +225,36 @@ public class CommandApprovalManager {
     }
 
     /**
-     * 玩家断线清理：取消该玩家全部待审批项，释放其占用的所有索引。
+     * 玩家断线清理：取消该玩家全部待审批及执行中的项，释放其占用的所有索引。
      *
-     * @return 被清理的待审批项数量
+     * @return 被清理的条目数量
      */
     public int cleanupPlayer(UUID playerId) {
-        Set<Long> ids = pendingByPlayer.get(playerId);
-        if (ids == null || ids.isEmpty()) return 0;
+        return resolveAllForPlayer(playerId, "[Approval cancelled] Requester disconnected");
+    }
+
+    /** 取消某玩家全部待审批及执行中的项（玩家主动 /aicancel all），使用玩家取消文案。 */
+    public int cancelAll(UUID playerId, String result) {
+        return resolveAllForPlayer(playerId, result);
+    }
+
+    private int resolveAllForPlayer(UUID playerId, String result) {
+        if (playerId == null) return 0;
+        Set<Long> pendingIds = pendingByPlayer.get(playerId);
+        Set<Long> runningIds = runningByPlayer.get(playerId);
+        if ((pendingIds == null || pendingIds.isEmpty()) && (runningIds == null || runningIds.isEmpty())) {
+            return 0;
+        }
+        Set<Long> allIds = new java.util.HashSet<>();
+        if (pendingIds != null) allIds.addAll(pendingIds);
+        if (runningIds != null) allIds.addAll(runningIds);
         int count = 0;
-        for (Long id : Set.copyOf(ids)) {
-            if (resolve(id, "[Approval cancelled] Requester disconnected")) count++;
+        for (Long id : allIds) {
+            if (resolve(id, result)) count++;
         }
         // 兜底：确保索引一定被清空
         pendingByPlayer.remove(playerId);
-        return count;
-    }
-
-    /** 取消某玩家全部待审批项（玩家主动 /aicancel all），使用玩家取消文案。 */
-    public int cancelAll(UUID playerId, String result) {
-        Set<Long> ids = pendingByPlayer.get(playerId);
-        if (ids == null || ids.isEmpty()) return 0;
-        int count = 0;
-        for (Long id : Set.copyOf(ids)) {
-            if (resolve(id, result)) count++;
-        }
-        pendingByPlayer.remove(playerId);
+        runningByPlayer.remove(playerId);
         return count;
     }
 }

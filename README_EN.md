@@ -184,8 +184,8 @@ AI knowledge search is done via online Wiki — no manual data import needed.
 ```bash
 git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
 cd mcai_mod
-.\gradlew.bat build
-# Output: build/libs/mcai-<version>.jar
+.\gradlew.bat build assembleDist
+# Output: build/dist/mcai-<MC_VERSION>-<MOD_VERSION>.jar & mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip
 ```
 
 Requires JDK 25.

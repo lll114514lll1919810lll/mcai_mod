@@ -24,13 +24,15 @@ MCAI is a Minecraft Fabric mod (Java 25, Mojang mappings) that plugs DeepSeek or
 ## Build & test
 
 ```bash
-.\gradlew.bat build      # -> build/libs/mcai-<minecraft_version>-<mod_version>.jar
-.\gradlew.bat test       # 208 unit tests / 16 classes (JUnit 5 + Mockito)
-.\gradlew.bat runClient  # dev client
+.\gradlew.bat build              # -> build/libs/mcai-<mc>-<ver>.jar, -sources.jar, mcai-lang-pack-<mc>-<ver>.zip
+.\gradlew.bat assembleDist       # -> build/dist/ (JAR + sources + lang-pack + SHA256SUMS.txt)
+.\gradlew.bat archiveNightly     # -> nightly-builds/<mc>/<ver>/
+.\gradlew.bat test               # unit tests (JUnit 5 + Mockito)
+.\gradlew.bat runClient          # dev client
 ```
 
-- JDK 25 is mandatory (`java.toolchain.languageVersion = 25`); use the committed Gradle wrapper for the current branch.
-- CI runs `./gradlew build`; make sure `.github/workflows/ci.yml` `branches:` lists the branch you push to.
+- JDK 25 is mandatory (`java.toolchain.languageVersion = 25`); `JavaCompile` enforces UTF-8 and `-Xlint:deprecation,unchecked,fallthrough`. Use the committed Gradle wrapper for the current branch.
+- CI runs `./gradlew build assembleDist` on `main`, `mc-26.2`, and `codex/mc-26.4`; make sure `.github/workflows/ci.yml` `branches:` lists any new branch you push to.
 - The remaining test gap is integration coverage for `ChatHandler` (message flow, concurrency cap, history truncation).
 
 ## Architecture
@@ -61,20 +63,20 @@ Request flow: `!ai`/`/ai` → `ChatHandler` on a worker thread → context + his
 - **Mojang mappings only.** Never mix in Yarn names; multi-version support was dropped because it compiled and then crashed with `NoClassDefFoundError`.
 - **i18n mandatory.** All user-facing text is `Component.translatable("mcai.xxx")`; files are `src/main/resources/assets/mcai/lang/{en_us,zh_cn}.json`. Approval IDs use `%s`, not `%d`; re-apply color codes after every placeholder.
 - **Docs are bilingual, not mixed.** `README.md` (zh) + `README_EN.md` (en); same for `USER_GUIDE*`.
-- **Commit messages** are `<type>: <description>` with `feat`, `fix`, `refactor`, `docs`, `chore`, `release` (e.g. `release: v1.7.2-beta.1`).
+- **Commit messages** follow `<type>(<optional-scope>): <description>` with `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`, `release` (e.g. `release: v1.7.2-beta.1-mc26.4`). Enable the repo hook via `git config core.hooksPath .githooks`.
 
 ## Versioning
 
-`mod_version` is the mod's Semantic Version; `minecraft_version` is the compatibility target. Pick the next version from the last stable release of that branch: MAJOR for breaking changes, MINOR for features, PATCH for fixes; reset lower components.
+`mod_version` is the mod's SemVer 2.0.0 version; `minecraft_version` is the compatibility target. Pick the next version from the last stable release of that branch: MAJOR for breaking changes, MINOR for features, PATCH for fixes; reset lower components.
 
 | Version | When | Distribution |
 |---|---|---|
 | `X.Y.Z-alpha.N` | Internal milestone (start at `alpha.1`) | Local only |
 | `X.Y.Z-beta.N` | Approved public beta (start at `beta.1`, bump N per beta) | GitHub pre-release |
-| `X.Y.Z-beta.N-alpha.M` | Development resumed after `beta.N` | Local only |
+| `X.Y.Z-rc.N` | Release candidate ready for final verification | GitHub pre-release |
 | `X.Y.Z` | Target approved for stable | GitHub Release, marked Latest |
 
-Ordinary commits, reviews, merges, and rebuilds keep the current version — identify internal builds by commit ID. Any revised *published* build needs a new version. Tags are `v<MOD_VERSION>`, suffixed with the Minecraft version when one mod version ships for several targets.
+Ordinary commits, reviews, merges, and rebuilds keep the current `mod_version` — `build.gradle` embeds `Git-Commit`, `Git-Branch`, and `Git-Dirty` in the JAR `META-INF/MANIFEST.MF`, and expands `fabric.mod.json`'s `version` to `${mod_version}+mc${minecraft_version}`. Any revised *published* build needs a new version. Git tags use the unified format `v<MOD_VERSION>-mc<MC_VERSION>` (pushed tags trigger `.github/workflows/release.yml`, which validates the tag against `gradle.properties` and publishes `build/dist/*`).
 
 ## Version-specific APIs
 
@@ -130,7 +132,7 @@ Ordinary commits, reviews, merges, and rebuilds keep the current version — ide
 - Behavior review is a three-tier ladder — score → yellow card → red card — driven by `reviewIntervalMinutes` (30), `yellowCardThreshold` (−30), `redCardThreshold` (−60) and `scoreRecoveryPerInterval` (5), recovering toward 0 and never above. Admin players are labelled `(管理员)` in the roster sent to the AI and skipped by `ReviewEngine` before any penalty is applied.
 - Review can use its own endpoint/key/model; empty fields fall back to the chat config. `/airesetprompts` is admin/console only; `/aireload` rescans `config/mcai/personas/` and falls back to `default` (persisted) when the active persona is missing or invalid.
 - `AIDebugLogger` is stopped on `SERVER_STOPPING` to reset its flag and close file handles.
-- Ship a forced resource pack (`mcai-lang-pack.zip`) for translation when the client mod is absent; installing MCAI on both sides is the recommended setup.
+- Ship the auto-built forced resource pack (`mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip`, built from `mcai-lang-pack/pack.mcmeta` + `src/main/resources/assets/mcai/lang/`) for translation when the client mod is absent; installing MCAI on both sides is the recommended setup.
 
 ## Regression traps
 

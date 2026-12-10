@@ -1,6 +1,5 @@
 plugins {
     id 'net.fabricmc.fabric-loom' version "${loom_version}"
-    id 'maven-publish'
 }
 
 def modVersion = providers.gradleProperty('mod_version').get()
@@ -9,10 +8,28 @@ def minecraftDependency = providers.gradleProperty('minecraft_dependency').orEls
 def versionNumber = /(?:0|[1-9][0-9]*)/
 def milestoneNumber = /[1-9][0-9]*/
 def releaseVersion = /${versionNumber}\.${versionNumber}\.${versionNumber}/
-def prerelease = /(?:alpha\.${milestoneNumber}|beta\.${milestoneNumber}(?:-alpha\.${milestoneNumber})?)/
+def prerelease = /(?:alpha|beta|rc)\.${milestoneNumber}/
 if (!(modVersion ==~ /${releaseVersion}(?:-${prerelease})?/)) {
-    throw new GradleException("Invalid mod_version '${modVersion}'. Expected X.Y.Z, X.Y.Z-alpha.N, X.Y.Z-beta.N, or X.Y.Z-beta.N-alpha.M.")
+    throw new GradleException("Invalid mod_version '${modVersion}'. Expected X.Y.Z, X.Y.Z-alpha.N, X.Y.Z-beta.N, or X.Y.Z-rc.N.")
 }
+
+def fabricModVersion = "${modVersion}+mc${minecraftVersion}"
+
+def gitExec = { List<String> cmd ->
+    providers.exec {
+        commandLine cmd
+        ignoreExitValue = true
+    }
+}
+def gitCommitRes = gitExec(['git', 'rev-parse', '--short', 'HEAD'])
+def gitCommit = gitCommitRes.result.get().exitValue == 0
+        ? (gitCommitRes.standardOutput.asText.get().trim() ?: 'unknown') : 'unknown'
+def gitBranchRes = gitExec(['git', 'rev-parse', '--abbrev-ref', 'HEAD'])
+def gitBranch = gitBranchRes.result.get().exitValue == 0
+        ? (gitBranchRes.standardOutput.asText.get().trim() ?: 'unknown') : 'unknown'
+def gitDirtyRes = gitExec(['git', 'status', '--porcelain'])
+def gitDirty = (gitDirtyRes.result.get().exitValue == 0
+        && !gitDirtyRes.standardOutput.asText.get().trim().isEmpty()).toString()
 
 version = modVersion
 group = project.maven_group
@@ -56,7 +73,7 @@ test {
 
 processResources {
     def modMetadata = [
-        version: modVersion,
+        version: fabricModVersion,
         minecraft_dependency: minecraftDependency,
         loader_version: project.loader_version,
         fabric_version: project.fabric_version
@@ -67,6 +84,12 @@ processResources {
     filesMatching("fabric.mod.json") {
         expand modMetadata
     }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+    options.compilerArgs.addAll(['-Xlint:deprecation', '-Xlint:unchecked', '-Xlint:fallthrough'])
 }
 
 java {
@@ -80,6 +103,72 @@ jar {
     from("LICENSE") {
         rename { "${it}_${project.base.archivesName.get()}" }
     }
+    manifest {
+        attributes(
+            'Implementation-Title': 'MCAI',
+            'Implementation-Version': fabricModVersion,
+            'MCAI-Mod-Version': modVersion,
+            'MCAI-Minecraft-Version': minecraftVersion,
+            'Git-Commit': gitCommit,
+            'Git-Branch': gitBranch,
+            'Git-Dirty': gitDirty
+        )
+    }
     // 排除所有知识库文件（KB 文件由管理员手动部署到 config/mcai/kb/）
     exclude("assets/mcai/kb/**")
+}
+
+def langPackZip = tasks.register('langPackZip', Zip) {
+    group = 'build'
+    description = 'Packages mcai-lang-pack.zip from single-source lang files.'
+    archiveBaseName.set("mcai-lang-pack-${minecraftVersion}")
+    archiveVersion.set(modVersion)
+    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    from('mcai-lang-pack/pack.mcmeta')
+    from('src/main/resources/assets/mcai/lang') {
+        into('assets/mcai/lang')
+    }
+}
+
+tasks.named('assemble') {
+    dependsOn(langPackZip)
+}
+
+def distDir = layout.buildDirectory.dir('dist')
+
+def assembleDist = tasks.register('assembleDist', Sync) {
+    group = 'distribution'
+    description = 'Collects release artifacts and writes SHA256SUMS.txt into build/dist/.'
+    dependsOn(tasks.named('jar'), tasks.named('sourcesJar'), langPackZip)
+    from(tasks.named('jar').flatMap { it.archiveFile })
+    from(tasks.named('sourcesJar').flatMap { it.archiveFile })
+    from(langPackZip.flatMap { it.archiveFile })
+    into(distDir)
+    doLast {
+        def outDir = distDir.get().asFile
+        def files = outDir.listFiles()
+                ?.findAll { it.isFile() && it.name != 'SHA256SUMS.txt' }
+                ?.sort { it.name } ?: []
+        def lines = files.collect { File f ->
+            def md = java.security.MessageDigest.getInstance('SHA-256')
+            f.withInputStream { is ->
+                byte[] buf = new byte[8192]
+                int n
+                while ((n = is.read(buf)) > 0) {
+                    md.update(buf, 0, n)
+                }
+            }
+            def hex = md.digest().collect { String.format('%02x', it) }.join('')
+            "${hex}  ${f.name}"
+        }
+        new File(outDir, 'SHA256SUMS.txt').setText(lines.join('\n') + (lines.isEmpty() ? '' : '\n'), 'UTF-8')
+    }
+}
+
+tasks.register('archiveNightly', Copy) {
+    group = 'distribution'
+    description = 'Archives build/dist/ into nightly-builds/<mc_version>/<mod_version>/.'
+    dependsOn(assembleDist)
+    from(distDir)
+    into(layout.projectDirectory.dir("nightly-builds/${minecraftVersion}/${modVersion}"))
 }

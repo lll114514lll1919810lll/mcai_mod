@@ -1,2 +1,3 @@
-# Set the line ending for gradlew to LF (required for Linux CI)
+# Set the line ending for gradlew and git hooks to LF (required for Linux CI / POSIX sh)
 gradlew text eol=lf
+.githooks/* text eol=lf

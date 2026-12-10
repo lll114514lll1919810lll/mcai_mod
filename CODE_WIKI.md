@@ -1252,7 +1252,7 @@ public class SearchResult {
 1. `action=query&list=search&srsearch=...&srlimit=N` — 全文搜索，获取标题和摘要片段
 2. `action=query&prop=extracts&exintro=true&explaintext=true&titles=...` — 获取前 3 个条目的完整简介（enrich 结果）
 
-**HTTP User-Agent**：`MCAI-Minecraft-Mod/1.5.1 (https://github.com/lll114514lll1919810lll/mcai_mod)`
+**HTTP User-Agent**：`MCAI-Minecraft-Mod/<mod_version> (https://github.com/lll114514lll1919810lll/mcai_mod)`（运行时从 `FabricLoader` 读取当前 mod 版本，非 Fabric 测试环境回退为 `dev`）
 
 **HTTP 超时**：连接 `wikiConnectTimeoutSeconds`（默认 5 秒），请求 `wikiRequestTimeoutSeconds`（默认 8 秒）。
 
@@ -1763,8 +1763,14 @@ MCAIMod (单例服务定位器)
 ### 7.2 构建命令
 
 ```powershell
-# 完整构建（含 sources jar）
+# 完整构建（含 mod JAR、sources jar 与自动打包的语言资源包）
 .\gradlew.bat build
+
+# 汇总发布产物与 SHA256SUMS.txt 到 build/dist/
+.\gradlew.bat assembleDist
+
+# 归档本地 nightly 构建到 nightly-builds/<mc_version>/<mod_version>/
+.\gradlew.bat archiveNightly
 
 # 只编译
 .\gradlew.bat compileJava
@@ -1776,13 +1782,15 @@ MCAIMod (单例服务定位器)
 .\gradlew.bat runClient
 ```
 
-构建产物：`build/libs/mcai-<minecraft_version>-<mod_version>.jar`
+构建产物：
+- `build/libs/mcai-<minecraft_version>-<mod_version>.jar`（`META-INF/MANIFEST.MF` 自动写入 `Implementation-Version`、`Git-Commit`、`Git-Branch`、`Git-Dirty`）
+- `build/libs/mcai-<minecraft_version>-<mod_version>-sources.jar`
+- `build/libs/mcai-lang-pack-<minecraft_version>-<mod_version>.zip`（直接由 `mcai-lang-pack/pack.mcmeta` + `src/main/resources/assets/mcai/lang/` 单源打包）
+- `build/dist/`（执行 `assembleDist` 后包含上述全部产物及 `SHA256SUMS.txt`）
 
-`gradle.properties` 集中定义 Minecraft、Fabric Loader、Fabric API 和 Mod Menu 的版本。`minecraft_version` 用于解析游戏依赖和生成 JAR 名称；本分支的 `processResources` 默认也用它生成 `fabric.mod.json` 中的精确版本要求。构建快照时，若 Fabric Loader 使用不同的归一化版本号，可通过 `minecraft_dependency` 覆盖该要求。
+`gradle.properties` 集中定义 Minecraft、Fabric Loader、Fabric API 和 Mod Menu 的版本。`minecraft_version` 用于解析游戏依赖和生成 JAR 名称；`processResources` 默认将 `fabric.mod.json` 的 `version` 展开为 `${mod_version}+mc${minecraft_version}`（可通过 `minecraft_dependency` 覆盖 `depends.minecraft` 范围）。`JavaCompile` 统一启用 UTF-8 编码、Java 25 release 与 `-Xlint:deprecation,unchecked,fallthrough`。
 
-本分支的 Loom 和 Gradle Wrapper 已升级，以读取正式版中带 `-mojang` 后缀的 LWJGL 版本。
-
-`mod_version` 记录当前发布周期的语义版本。普通提交和重建沿用该版本，内部里程碑和公开发布按 [版本规则](AGENTS.md#versioning) 推进。Gradle 在配置阶段校验正式版、Alpha、Beta 及 Beta 后续内部构建的格式。
+`mod_version` 遵循标准 SemVer 2.0.0（`X.Y.Z`、`X.Y.Z-alpha.N`、`X.Y.Z-beta.N`、`X.Y.Z-rc.N`），Gradle 在配置阶段自动校验格式。发布 Tag 统一采用 `v<mod_version>-mc<minecraft_version>`；推送 Tag 到 GitHub 后，`.github/workflows/release.yml` 会校验 Tag 与 `gradle.properties` 一致并自动跑 `./gradlew check assembleDist` 后发布 GitHub Release（预发布版本自动标记为 Pre-release）。CI（`.github/workflows/ci.yml`）覆盖 `main`、`mc-26.2` 与 `codex/mc-26.4` 三条分支。
 
 ### 7.3 依赖清单
 
@@ -1816,7 +1824,7 @@ cp "build/libs/mcai-${minecraft_version}-${mod_version}.jar" minecraft_server/mo
 java -Xmx4G -jar server.jar
 
 # 6. 可选：服务器安装资源包强制翻译
-#    客户端未装 Mod 时，需要 mcai-lang-pack.zip 作为服务器资源包
+#    客户端未装 Mod 时，使用 build/libs/ 或 build/dist/ 生成的 mcai-lang-pack-<mc>-<ver>.zip 作为服务器资源包
 ```
 
 ---
@@ -1930,7 +1938,7 @@ config/mcai/
 
 所有用户可见字符串通过 `Component.translatable("mcai.xxx")` 引用，禁止硬编码文本。
 
-服务器端资源包：`mcai-lang-pack/` — 用于客户端未安装 Mod 时的翻译回退。`pack.mcmeta` 使用 `min_format` / `max_format` 声明格式 75–104；当前正式版仍使用 104.0。
+服务器端资源包：`mcai-lang-pack/` — 仅保留 `pack.mcmeta`（使用 `min_format` / `max_format` 声明格式 75–104），语言 JSON 直接从 `src/main/resources/assets/mcai/lang/` 单源引用，由 `./gradlew langPackZip` 自动打包为 `mcai-lang-pack-<mc>-<ver>.zip`。
 
 ---
 
@@ -2136,7 +2144,7 @@ needsApproval(command):
 
 | 路径 | 说明 | 部署方式 |
 |---|---|---|
-| `mcai-lang-pack/` | 服务器强制资源包（客户端未装 Mod 时的翻译回退） | 设为 `server.properties` 的 `resource-pack` |
+| `mcai-lang-pack/pack.mcmeta` | 服务器强制资源包清单（配合单源 `lang/` 自动打包为 `mcai-lang-pack-*.zip`） | 设为 `server.properties` 的 `resource-pack` |
 
 ---
 

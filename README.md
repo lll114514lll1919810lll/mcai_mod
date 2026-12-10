@@ -74,7 +74,7 @@ MCAI 是一个 Minecraft Fabric 模组，让 AI 自动管理你的服务器。�
 
 如果玩家客户端**未安装 MCAI mod**，AI 相关的翻译文本将无法显示。我们提供了专用语言资源包：
 
-1. 将此分支 `mcai-lang-pack/` 内的 `pack.mcmeta` 和 `assets/` 压缩成 `mcai-lang-pack.zip`
+1. 从 GitHub Releases（或本地运行 `./gradlew build` / `./gradlew assembleDist` 后的 `build/libs/`、`build/dist/`）获取 `mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip`
 2. 放入 `.minecraft/resourcepacks/` 文件夹
 3. 在游戏中启用该资源包
 
@@ -207,8 +207,8 @@ AI 知识搜索通过在线 Wiki 实现，无需手动导入数据。
 ```bash
 git clone https://github.com/lll114514lll1919810lll/mcai_mod.git
 cd mcai_mod
-.\gradlew.bat build
-# 产物: build/libs/mcai-<version>.jar
+.\gradlew.bat build assembleDist
+# 产物: build/dist/mcai-<MC_VERSION>-<MOD_VERSION>.jar 与 mcai-lang-pack-<MC_VERSION>-<MOD_VERSION>.zip
 ```
 
 需要 JDK 25。

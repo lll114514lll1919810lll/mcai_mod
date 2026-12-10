@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,7 +19,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -30,6 +30,20 @@ public class WikiSearchProvider implements SearchProvider {
     private static final Gson GSON = new GsonBuilder().create();
     private static final Pattern HTML_TAG = Pattern.compile("<[^>]+>");
     private static final Pattern WIKI_MARKUP = Pattern.compile("\\[\\[|\\]\\]|\\{|\\}|\\|");
+    private static final String USER_AGENT = resolveUserAgent();
+
+    private static String resolveUserAgent() {
+        String version = "dev";
+        try {
+            version = FabricLoader.getInstance()
+                    .getModContainer("mcai")
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                    .orElse("dev");
+        } catch (Throwable ignored) {
+            // Non-Fabric test environment fallback
+        }
+        return "MCAI-Minecraft-Mod/" + version + " (https://github.com/lll114514lll1919810lll/mcai_mod)";
+    }
 
     private final String language;
     private final HttpClient httpClient;
@@ -105,7 +119,7 @@ public class WikiSearchProvider implements SearchProvider {
                 + "&format=json";
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
-                .header("User-Agent", "MCAI-Minecraft-Mod/1.5.1 (https://github.com/lll114514lll1919810lll/mcai_mod)")
+                .header("User-Agent", USER_AGENT)
                 .timeout(Duration.ofSeconds(requestTimeoutSeconds))
                 .GET()
                 .build();
@@ -140,7 +154,7 @@ public class WikiSearchProvider implements SearchProvider {
                 + "&format=json";
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
-                .header("User-Agent", "MCAI-Minecraft-Mod/1.5.1 (https://github.com/lll114514lll1919810lll/mcai_mod)")
+                .header("User-Agent", USER_AGENT)
                 .timeout(Duration.ofSeconds(requestTimeoutSeconds))
                 .GET()
                 .build();

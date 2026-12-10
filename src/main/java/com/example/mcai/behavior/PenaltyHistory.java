@@ -12,11 +12,24 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class PenaltyHistory {
     private static final Logger LOGGER = LoggerFactory.getLogger("MCAI-Penalty");
     private static final Gson GSON = new GsonBuilder().create();
-    private static final Path PENALTY_FILE = FabricLoader.getInstance().getConfigDir().resolve("mcai/penalties.json");
+    private final Path penaltyFile;
     private final AtomicInteger currentReviewCycle = new AtomicInteger(0);
     private final LinkedList<PenaltyEvent> recentPenalties = new LinkedList<>();
     private ModConfig config;
-    public PenaltyHistory(ModConfig config) { this.config = config; load(); }
+
+    public PenaltyHistory(ModConfig config) {
+        this(config, defaultPenaltyPath());
+    }
+
+    public PenaltyHistory(ModConfig config, Path penaltyFile) {
+        this.config = config;
+        this.penaltyFile = penaltyFile;
+        load();
+    }
+
+    private static Path defaultPenaltyPath() {
+        return FabricLoader.getInstance().getConfigDir().resolve("mcai/penalties.json");
+    }
     public void reloadConfig(ModConfig newConfig) { this.config = newConfig; }
     public int getCurrentCycle() { return currentReviewCycle.get(); }
     public int advanceCycle() { return currentReviewCycle.incrementAndGet(); }
@@ -40,22 +53,33 @@ public class PenaltyHistory {
     public String getJson() {
         synchronized (recentPenalties) {
             if (recentPenalties.isEmpty()) return "";
-            StringBuilder sb = new StringBuilder("\n最近已执行的处罚记录（避免重复处罚同一行为，但严重程度升级仍需报告）:\n[");
-            boolean first = true;
+            JsonArray arr = new JsonArray();
             for (PenaltyEvent e : recentPenalties) {
                 if (e.action == PenaltyEvent.PenaltyAction.SCORE_ONLY) continue;
-                if (!first) sb.append(",\n"); first = false;
-                String a = switch (e.action) { case WARN -> "warn"; case KICK, KICK_EXECUTED -> "kick"; default -> "none"; };
-                sb.append("{\"player\":\"").append(e.playerName).append("\",\"action\":\"").append(a).append("\",\"score\":").append(e.scoreAfter).append(",\"reason\":\"").append(e.description).append("\"}");
+                String a = switch (e.action) {
+                    case WARN -> "warn";
+                    case KICK, KICK_EXECUTED -> "kick";
+                    default -> "none";
+                };
+                JsonObject item = new JsonObject();
+                item.addProperty("player", e.playerName);
+                item.addProperty("action", a);
+                item.addProperty("score", e.scoreAfter);
+                item.addProperty("reason", e.description);
+                arr.add(item);
             }
-            if (first) return ""; sb.append("]"); return sb.toString();
+            if (arr.isEmpty()) return "";
+            return "\n最近已执行的处罚记录（避免重复处罚同一行为，但严重程度升级仍需报告）:\n" + GSON.toJson(arr);
         }
     }
     public void clear() { synchronized (recentPenalties) { recentPenalties.clear(); } save(); }
     public void save() {
+        if (penaltyFile == null) return;
         synchronized (recentPenalties) {
             try {
-                Files.createDirectories(PENALTY_FILE.getParent()); JsonObject root = new JsonObject();
+                Path parent = penaltyFile.getParent();
+                if (parent != null) Files.createDirectories(parent);
+                JsonObject root = new JsonObject();
                 root.addProperty("cycle", currentReviewCycle.get()); JsonArray arr = new JsonArray();
                 for (PenaltyEvent e : recentPenalties) {
                     JsonObject ev = new JsonObject(); ev.addProperty("time", e.timestamp); ev.addProperty("player", e.playerName);
@@ -63,14 +87,14 @@ public class PenaltyHistory {
                     ev.addProperty("action", e.action.name()); if (e.approvalId > 0) ev.addProperty("approvalId", e.approvalId);
                     ev.addProperty("cycle", e.reviewCycle); arr.add(ev);
                 }
-                root.add("events", arr); Files.writeString(PENALTY_FILE, GSON.toJson(root), StandardCharsets.UTF_8);
+                root.add("events", arr); Files.writeString(penaltyFile, GSON.toJson(root), StandardCharsets.UTF_8);
             } catch (Exception e) { LOGGER.warn("Failed to save penalties: {}", e.getMessage()); }
         }
     }
     private void load() {
-        if (!Files.exists(PENALTY_FILE)) return;
+        if (penaltyFile == null || !Files.exists(penaltyFile)) return;
         try {
-            JsonObject obj = GSON.fromJson(Files.readString(PENALTY_FILE, StandardCharsets.UTF_8), JsonObject.class);
+            JsonObject obj = GSON.fromJson(Files.readString(penaltyFile, StandardCharsets.UTF_8), JsonObject.class);
             if (obj == null || !obj.has("events")) return; JsonArray arr = obj.getAsJsonArray("events"); int loaded = 0;
             synchronized (recentPenalties) {
                 recentPenalties.clear();
@@ -87,6 +111,6 @@ public class PenaltyHistory {
                 }
             }
             LOGGER.info("Loaded {} penalty events from disk", loaded);
-        } catch (Exception e) { LOGGER.warn("Failed to load penalties: {}", PENALTY_FILE, e.getMessage()); }
+        } catch (Exception e) { LOGGER.warn("Failed to load penalties: {}", penaltyFile, e.getMessage()); }
     }
 }

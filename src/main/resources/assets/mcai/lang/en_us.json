@@ -68,7 +68,6 @@
   "mcai.cmd.exec.broadcast_direct": "§7[AI] §f%s §7→ §e/%s§7(%s)",
   "mcai.cmd.exec.broadcast_approval_request": "§e[AI] §f%s §7requests: §e/%s §7(pending)",
   "mcai.cmd.exec.cancel_hint": "§7Click here to cancel §8[/%s] §7(or type §8/aicancel %s§7)",
-  "mcai.cmd.exec.broadcast_approval_instructions": " §a/aiaccept %s §7approve  §c/aireject %s §7reject  §7(3min timeout)",
   "mcai.cmd.exec.chain_approved": "§a[AI] Approved chain §e#%s §a(%d commands)",
   "mcai.cmd.exec.chain_rejected": "§c[AI] Rejected chain §e#%s",
   "mcai.cmd.exec.server_not_ready": "§cServer not ready",
@@ -168,7 +167,7 @@
   "mcai.review.reject.invalid": "§c[Approval] Invalid or already processed #%d",
   "mcai.review.kick_broadcast": "§c[MCAI] §4Player %s triggered red card: %s",
   "mcai.review.yellow_broadcast": "§c[MCAI] §e⚠ Player %s yellow card: %s",
-  "mcai.review.admin_notify": "§c[MCAI] §4%s §cscore %d triggered red card kick (ID=%d)\n§7Use §e/aireview approve %d §7or §c/aireview reject %d §7\n§7(10 min auto-approve)",
+  "mcai.review.admin_notify": "§c[MCAI] §4%s §cscore %d triggered red card kick (ID=%d)\n§7Use §e/aireview approve %d §7or §c/aireview reject %d §7\n§7(%d min auto-approve)",
 
   "mcai.config.title": "MCAI Settings",
   "mcai.config.save": "§aSave & Close",

@@ -348,13 +348,14 @@ public class CommandExecutionService {
      * 管理员批准命令链。
      */
     public int approveChain(ServerPlayer admin, long id) {
-        PendingChain chain = approvals.removeChain(id);
+        PendingChain chain = approvals.startChainExecution(id);
         if (chain == null) {
             return 0;
         }
 
         MinecraftServer server = mod.getServer();
         if (server == null) {
+            approvals.finishChainExecution(id);
             admin.sendSystemMessage(Component.translatable("mcai.cmd.exec.server_not_ready"));
             CommandApprovalManager.completeQuietly(chain.future, "服务器未就绪");
             return 1;
@@ -364,7 +365,7 @@ public class CommandExecutionService {
         ServerPlayer requester = findPlayerById(chain.requesterId, server);
 
         admin.sendSystemMessage(Component.translatable("mcai.cmd.exec.chain_approved", String.valueOf(id), chain.commands.size()));
-        chainExecutor.executeApprovedChain(chain, requester, server);
+        chainExecutor.executeApprovedChain(chain, requester, server, () -> approvals.finishChainExecution(id));
         return 1;
     }
 
@@ -386,37 +387,48 @@ public class CommandExecutionService {
     // ═══════════════════════════════════════════════════════════════
 
     /**
-     * 玩家取消自己的待审批命令/命令链。
+     * 玩家取消自己的待审批/执行中命令或命令链。
      */
     public int cancelByPlayer(ServerPlayer player, long id) {
         PendingCommand pending = approvals.getCommand(id);
         if (pending != null) {
-            if (!pending.requesterId.equals(player.getUUID())) {
-                player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.not_owner"));
-                return 0;
-            }
-            approvals.resolve(id, "[玩家取消] " + player.getScoreboardName() + " 主动取消了此命令。请勿在本轮对话中再次尝试相同命令。");
-            player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.done", id));
-            mod.getServer().getPlayerList().broadcastSystemMessage(
-                    Component.translatable("mcai.cmd.cancel.broadcast", player.getScoreboardName(), id), false);
-            return 1;
+            return cancelEntry(player, id, pending.requesterId,
+                    "[玩家取消] " + player.getScoreboardName() + " 主动取消了此命令。请勿在本轮对话中再次尝试相同命令。",
+                    "mcai.cmd.cancel.broadcast");
         }
 
         PendingChain chain = approvals.getChain(id);
         if (chain != null) {
-            if (!chain.requesterId.equals(player.getUUID())) {
-                player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.not_owner"));
-                return 0;
-            }
-            approvals.resolve(id, "[玩家取消] " + player.getScoreboardName() + " 主动取消了此命令链。请勿在本轮对话中再次尝试相同命令。");
-            player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.done", id));
-            mod.getServer().getPlayerList().broadcastSystemMessage(
-                    Component.translatable("mcai.cmd.cancel.chain_broadcast", player.getScoreboardName(), id), false);
-            return 1;
+            return cancelEntry(player, id, chain.requesterId,
+                    "[玩家取消] " + player.getScoreboardName() + " 主动取消了此命令链。请勿在本轮对话中再次尝试相同命令。",
+                    "mcai.cmd.cancel.chain_broadcast");
+        }
+
+        PendingChain running = approvals.getRunningChain(id);
+        if (running != null) {
+            return cancelEntry(player, id, running.requesterId,
+                    "[玩家取消] " + player.getScoreboardName() + " 主动取消了此命令链。请勿在本轮对话中再次尝试相同命令。",
+                    "mcai.cmd.cancel.chain_broadcast");
         }
 
         player.sendSystemMessage(Component.translatable("mcai.cmd.accept.invalid"));
         return 0;
+    }
+
+    private int cancelEntry(ServerPlayer player, long id, UUID requesterId, String resolveMsg, String broadcastKey) {
+        if (!requesterId.equals(player.getUUID())) {
+            player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.not_owner"));
+            return 0;
+        }
+        approvals.resolve(id, resolveMsg);
+        String idText = String.valueOf(id);
+        player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.done", idText));
+        MinecraftServer server = mod.getServer();
+        if (server != null) {
+            server.getPlayerList().broadcastSystemMessage(
+                    Component.translatable(broadcastKey, player.getScoreboardName(), idText), false);
+        }
+        return 1;
     }
 
     /**
@@ -450,28 +462,29 @@ public class CommandExecutionService {
         }
 
         if (ids.size() > 1) {
-            player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.multiple", ids.size(), latestId));
+            player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.multiple", ids.size(), String.valueOf(latestId)));
         }
 
         return cancelByPlayer(player, latestId);
     }
 
     /**
-     * 玩家取消所有待审批命令/命令链。
+     * 玩家取消所有待审批/执行中的命令与命令链。
      */
     public int cancelAllByPlayer(ServerPlayer player) {
-        Set<Long> ids = approvals.pendingIdsOf(player.getUUID());
-        if (ids.isEmpty()) {
+        String msg = "[玩家取消] " + player.getScoreboardName() + " 主动取消了此命令。请勿在本轮对话中再次尝试相同命令。";
+        int count = approvals.cancelAll(player.getUUID(), msg);
+        if (count == 0) {
             player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.none"));
             return 0;
         }
 
-        String msg = "[玩家取消] " + player.getScoreboardName() + " 主动取消了此命令。请勿在本轮对话中再次尝试相同命令。";
-        int count = approvals.cancelAll(player.getUUID(), msg);
-
         player.sendSystemMessage(Component.translatable("mcai.cmd.cancel.all_done", count));
-        mod.getServer().getPlayerList().broadcastSystemMessage(
-                Component.translatable("mcai.cmd.cancel.all_broadcast", player.getScoreboardName(), count), false);
+        MinecraftServer server = mod.getServer();
+        if (server != null) {
+            server.getPlayerList().broadcastSystemMessage(
+                    Component.translatable("mcai.cmd.cancel.all_broadcast", player.getScoreboardName(), count), false);
+        }
         return count;
     }
 

@@ -6,7 +6,6 @@ import com.google.gson.*;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.players.NameAndId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
@@ -82,10 +81,11 @@ public class ReviewEngine {
             int newScore = tracker.addScore(playerId, v.severity);
             LOGGER.info("Player {} score {} -> {} ({})", v.playerName, v.severity, newScore, v.description);
             if ("kick".equals(v.suggestedAction) || newScore <= mod.getConfig().getRedCardThreshold()) {
-                long timeoutMs = mod.getConfig().getApprovalTimeoutMinutes() * 60_000L;
+                int timeoutMinutes = mod.getConfig().getApprovalTimeoutMinutes();
+                long timeoutMs = timeoutMinutes * 60_000L;
                 int aid = approvalQueue.addItem(playerId, v.playerName, "kick", v.description, timeoutMs);
                 broadcast(Component.translatable("mcai.review.kick_broadcast", v.playerName, v.description), srv);
-                notifyAdmins(Component.translatable("mcai.review.admin_notify", v.playerName, newScore, aid, aid, aid), srv);
+                notifyAdmins(Component.translatable("mcai.review.admin_notify", v.playerName, newScore, aid, aid, aid, timeoutMinutes), srv);
                 redCardActions.append(v.playerName).append("(").append(aid).append(") ");
                 penaltyHistory.addEvent(new PenaltyEvent(v.playerName, v.description, v.severity, newScore, PenaltyEvent.PenaltyAction.KICK, aid, penaltyHistory.getCurrentCycle()));
             } else if ("warn".equals(v.suggestedAction) || newScore <= mod.getConfig().getYellowCardThreshold()) {
@@ -100,8 +100,11 @@ public class ReviewEngine {
         }
         int recovered = recoverScores();
         if (recovered > 0) penaltyHistory.addEvent(new PenaltyEvent("系统", recovered+"名玩家行为分已恢复", 0, 0, PenaltyEvent.PenaltyAction.SCORE_ONLY, -1, penaltyHistory.getCurrentCycle()));
-        String status = "§a审查完成，处理 "+violations.size()+" 项违规"; if (redCardActions.length() > 0) status += " §c[红牌: "+redCardActions+"]";
-        penaltyHistory.save(); penaltyHistory.purgeOld(); return Component.literal(status);
+        var status = Component.translatable("mcai.review.complete", violations.size());
+        if (redCardActions.length() > 0) {
+            status.append(Component.translatable("mcai.review.complete_red", redCardActions.toString().trim()));
+        }
+        penaltyHistory.save(); penaltyHistory.purgeOld(); return status;
     }
     private void broadcast(Component msg, MinecraftServer srv) {
         srv.execute(() -> { srv.getPlayerList().broadcastSystemMessage(msg, false); mod.getChatLog().add("MCAI", msg.getString().replaceAll("§[0-9a-fklmnor]", "").trim()); });
@@ -124,23 +127,51 @@ public class ReviewEngine {
     private static final long MAX_FILE_SIZE = 100 * 1024; // 100KB
 
     private static void writeWithSplit(Path dir, String baseName, String content) throws Exception {
-        byte[] data = content.getBytes(StandardCharsets.UTF_8);
-        if (data.length <= MAX_FILE_SIZE) {
-            Files.writeString(dir.resolve(baseName), content, StandardCharsets.UTF_8);
+        List<String> chunks = splitUtf8Safely(content, (int) MAX_FILE_SIZE);
+        if (chunks.size() == 1) {
+            Files.writeString(dir.resolve(baseName), chunks.get(0), StandardCharsets.UTF_8);
             return;
         }
         // 拆分写入：baseName -> baseName, baseName.1, baseName.2, ...
-        int part = 0;
+        for (int part = 0; part < chunks.size(); part++) {
+            String fileName = part == 0 ? baseName : baseName.replace(".txt", "." + part + ".txt");
+            Files.writeString(dir.resolve(fileName), chunks.get(part), StandardCharsets.UTF_8);
+        }
+        LOGGER.info("Split {} into {} parts ({}KB total)", baseName, chunks.size(),
+                content.getBytes(StandardCharsets.UTF_8).length / 1024);
+    }
+
+    /** 按 UTF-8 字节上限安全切分字符串，避免在多字节字符中间截断产生乱码。 */
+    static List<String> splitUtf8Safely(String content, int maxBytes) {
+        if (maxBytes <= 0) {
+            throw new IllegalArgumentException("maxBytes must be positive: " + maxBytes);
+        }
+        if (content == null || content.isEmpty()) {
+            return List.of("");
+        }
+        byte[] data = content.getBytes(StandardCharsets.UTF_8);
+        if (data.length <= maxBytes) {
+            return List.of(content);
+        }
+        List<String> chunks = new ArrayList<>();
         int offset = 0;
         while (offset < data.length) {
-            int len = (int) Math.min(MAX_FILE_SIZE, data.length - offset);
-            String chunk = new String(data, offset, len, StandardCharsets.UTF_8);
-            String fileName = part == 0 ? baseName : baseName.replace(".txt", "." + part + ".txt");
-            Files.writeString(dir.resolve(fileName), chunk, StandardCharsets.UTF_8);
-            offset += len;
-            part++;
+            int end = Math.min(data.length, offset + maxBytes);
+            if (end < data.length) {
+                while (end > offset && (data[end] & 0xC0) == 0x80) {
+                    end--;
+                }
+                if (end == offset) {
+                    end = offset + 1;
+                    while (end < data.length && (data[end] & 0xC0) == 0x80) {
+                        end++;
+                    }
+                }
+            }
+            chunks.add(new String(data, offset, end - offset, StandardCharsets.UTF_8));
+            offset = end;
         }
-        LOGGER.info("Split {} into {} parts ({}KB total)", baseName, part, data.length / 1024);
+        return chunks;
     }
     private static List<PlayerViolation> parseViolations(String json) {
         List<PlayerViolation> result = new ArrayList<>();
